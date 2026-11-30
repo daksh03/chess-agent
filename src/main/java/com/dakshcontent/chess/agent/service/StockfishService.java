@@ -1,212 +1,216 @@
 package com.dakshcontent.chess.agent.service;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-
-import java.io.*;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
 
 @Service
 public class StockfishService {
 
 	private final String stockfishPath;
 	private final int depth;
+	private final long timeoutMs;
 
-	public StockfishService(@Value("${stockfish.path}") String stockfishPath, @Value("${stockfish.depth}") int depth) {
+	public StockfishService(@Value("${stockfish.path}") String stockfishPath,
+			@Value("${stockfish.depth}") int depth, @Value("${stockfish.timeout-ms:120000}") long timeoutMs) {
+		if (stockfishPath == null || stockfishPath.isBlank()) {
+			throw new IllegalArgumentException("Stockfish path must not be empty");
+		}
+		if (depth <= 0) {
+			throw new IllegalArgumentException("Stockfish depth must be positive");
+		}
+		if (timeoutMs <= 0) {
+			throw new IllegalArgumentException("Stockfish timeout must be positive");
+		}
 		this.stockfishPath = stockfishPath;
 		this.depth = depth;
+		this.timeoutMs = timeoutMs;
 	}
 
-	public List<String> analyzePositions(List<String> positions) {
-
-		List<String> results = new ArrayList<>();
-
-		Process process = null;
-
-		try {
-
-			process = startStockfish();
-
-			BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
-
-			BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-
-			initialize(writer, reader);
-
-			for (String fen : positions) {
-
-				StockfishResult result = analyzePosition(writer, reader, fen);
-
-				results.add(result.bestMove() + "|" + result.evaluation());
-			}
-
-			sendCommand(writer, "quit");
-
-			process.waitFor();
-
-			return results;
-
-		} catch (Exception e) {
-
-			throw new RuntimeException("Failed to communicate with Stockfish", e);
-
-		} finally {
-
-			if (process != null && process.isAlive()) {
-				process.destroy();
-			}
+	public List<PositionAnalysis> analyzePositions(List<String> positions) {
+		if (positions.isEmpty()) {
+			return List.of();
 		}
-	}
-
-	public List<Double> evaluatePositions(List<String> positions) {
-
-		List<Double> results = new ArrayList<>();
 
 		Process process = null;
+		List<PositionAnalysis> results = new ArrayList<>(positions.size());
 
 		try {
-
 			process = startStockfish();
 
-			BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
+			try (BufferedWriter writer = new BufferedWriter(
+					new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+					BufferedReader reader = new BufferedReader(
+							new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+				BlockingQueue<OutputLine> output = new LinkedBlockingQueue<>();
+				startOutputReader(reader, output);
+				initialize(writer, output);
 
-			BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+				for (String fen : positions) {
+					results.add(analyzePosition(writer, output, fen));
+				}
 
-			initialize(writer, reader);
-
-			for (String fen : positions) {
-
-				StockfishResult result = analyzePosition(writer, reader, fen);
-
-				results.add(result.evaluation());
+				sendCommand(writer, "quit");
 			}
 
-			sendCommand(writer, "quit");
-
-			process.waitFor();
-
-			return results;
-
-		} catch (Exception e) {
-
-			throw new RuntimeException("Failed to communicate with Stockfish", e);
-
+			return List.copyOf(results);
+		} catch (IOException e) {
+			throw new IllegalStateException("Failed to communicate with Stockfish", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while communicating with Stockfish", e);
 		} finally {
-
-			if (process != null && process.isAlive()) {
-				process.destroy();
-			}
+			stopProcess(process);
 		}
 	}
 
 	private Process startStockfish() throws IOException {
-
 		return new ProcessBuilder(stockfishPath).redirectErrorStream(true).start();
 	}
 
-	private void initialize(BufferedWriter writer, BufferedReader reader) throws IOException {
-
-		sendCommand(writer, "uci");
-		waitFor(reader, "uciok");
-
-		sendCommand(writer, "isready");
-		waitFor(reader, "readyok");
+	private void startOutputReader(BufferedReader reader, BlockingQueue<OutputLine> output) {
+		Thread thread = new Thread(() -> {
+			try {
+				String line;
+				while ((line = reader.readLine()) != null) {
+					output.offer(new OutputLine(line, null, false));
+				}
+				output.offer(new OutputLine(null, null, true));
+			} catch (IOException e) {
+				output.offer(new OutputLine(null, e, false));
+			}
+		}, "stockfish-output-reader");
+		thread.setDaemon(true);
+		thread.start();
 	}
 
-	private StockfishResult analyzePosition(BufferedWriter writer, BufferedReader reader, String fen)
-			throws IOException {
+	private void initialize(BufferedWriter writer, BlockingQueue<OutputLine> output)
+			throws IOException, InterruptedException {
+		sendCommand(writer, "uci");
+		waitFor(output, "uciok");
 
+		sendCommand(writer, "isready");
+		waitFor(output, "readyok");
+	}
+
+	private PositionAnalysis analyzePosition(BufferedWriter writer, BlockingQueue<OutputLine> output, String fen)
+			throws IOException, InterruptedException {
 		sendCommand(writer, "position fen " + fen);
-
 		sendCommand(writer, "go depth " + depth);
 
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 		String bestMove = null;
 		Double evaluation = null;
 
-		String line;
-
-		while ((line = reader.readLine()) != null) {
-
-			System.out.println("Stockfish: " + line);
+		while (bestMove == null) {
+			String line = readLine(output, deadline);
 
 			if (line.startsWith("info") && line.contains("score")) {
-
 				evaluation = extractEvaluation(line);
-			}
-
-			if (line.startsWith("bestmove")) {
-
-				String[] parts = line.split(" ");
-
-				if (parts.length >= 2) {
-					bestMove = parts[1];
+			} else if (line.startsWith("bestmove")) {
+				String[] parts = line.split("\\s+");
+				if (parts.length < 2) {
+					throw new IOException("Stockfish returned an invalid best move");
 				}
-
-				break;
+				bestMove = parts[1];
 			}
-		}
-
-		if (bestMove == null) {
-			throw new IOException("Stockfish did not return a best move");
 		}
 
 		if (evaluation == null) {
 			throw new IOException("Stockfish did not return an evaluation");
 		}
 
-		return new StockfishResult(bestMove, evaluation);
+		return new PositionAnalysis(bestMove, evaluation);
 	}
 
 	private void sendCommand(BufferedWriter writer, String command) throws IOException {
-
 		writer.write(command);
 		writer.newLine();
 		writer.flush();
 	}
 
-	private void waitFor(BufferedReader reader, String expected) throws IOException {
+	private void waitFor(BlockingQueue<OutputLine> output, String expected)
+			throws IOException, InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+		while (!expected.equals(readLine(output, deadline))) {
+			// Continue until Stockfish signals that it is ready.
+		}
+	}
 
-		String line;
+	private String readLine(BlockingQueue<OutputLine> output, long deadline)
+			throws IOException, InterruptedException {
+		long remainingNanos = deadline - System.nanoTime();
+		OutputLine outputLine = remainingNanos > 0
+				? output.poll(remainingNanos, TimeUnit.NANOSECONDS)
+				: null;
 
-		while ((line = reader.readLine()) != null) {
+		if (outputLine == null) {
+			throw new IOException("Timed out waiting for Stockfish response");
+		}
+		if (outputLine.error() != null) {
+			throw outputLine.error();
+		}
+		if (outputLine.endOfStream()) {
+			throw new IOException("Stockfish closed its output stream");
+		}
 
-			if (line.equals(expected)) {
-				return;
+		return outputLine.line();
+	}
+
+	private Double extractEvaluation(String line) throws IOException {
+		String[] parts = line.split("\\s+");
+
+		for (int i = 0; i < parts.length - 2; i++) {
+			if (!"score".equals(parts[i])) {
+				continue;
+			}
+
+			try {
+				if ("cp".equals(parts[i + 1])) {
+					return Double.parseDouble(parts[i + 2]);
+				}
+				if ("mate".equals(parts[i + 1])) {
+					int mateIn = Integer.parseInt(parts[i + 2]);
+					return mateIn > 0 ? 100000.0 - mateIn : -100000.0 - mateIn;
+				}
+			} catch (NumberFormatException e) {
+				throw new IOException("Stockfish returned an invalid evaluation", e);
 			}
 		}
 
-		throw new IOException("Stockfish did not return: " + expected);
+		return null;
 	}
 
-	private record StockfishResult(String bestMove, double evaluation) {
+	private void stopProcess(Process process) {
+		if (process == null || !process.isAlive()) {
+			return;
+		}
+
+		process.destroy();
+		try {
+			if (!process.waitFor(1, TimeUnit.SECONDS)) {
+				process.destroyForcibly();
+			}
+		} catch (InterruptedException e) {
+			process.destroyForcibly();
+			Thread.currentThread().interrupt();
+		}
 	}
-	private Double extractEvaluation(String line) {
 
-	    String[] parts = line.split(" ");
+	public record PositionAnalysis(String bestMove, double evaluation) {
+	}
 
-	    for (int i = 0; i < parts.length - 2; i++) {
-
-	        if ("score".equals(parts[i])) {
-
-	            if ("cp".equals(parts[i + 1])) {
-	                return Double.parseDouble(parts[i + 2]);
-	            }
-
-	            if ("mate".equals(parts[i + 1])) {
-
-	                int mateIn =
-	                        Integer.parseInt(parts[i + 2]);
-
-	                if (mateIn > 0) {
-	                    return 100000.0 - mateIn;
-	                }
-
-	                return -100000.0 - mateIn;
-	            }
-	        }
-	    }
-
-	    return null;
+	private record OutputLine(String line, IOException error, boolean endOfStream) {
 	}
 }

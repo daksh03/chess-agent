@@ -27,6 +27,9 @@ public class ChessAnalysisService {
 	}
 
 	public ChessAnalysisResponse analyze(String pgn) {
+		if (pgn == null || pgn.isBlank()) {
+			throw new IllegalArgumentException("PGN must not be empty");
+		}
 
 		/*
 		 * Get player names from PGN.
@@ -62,48 +65,46 @@ public class ChessAnalysisService {
 		// 3. Get positions AFTER every move
 		List<String> positionsAfter = pgnService.getPositions(moves);
 
-		// 4. Stockfish analysis BEFORE every move
-		List<String> stockfishResults = stockfishService.analyzePositions(positionsBefore);
-
-		// 5. Stockfish evaluation AFTER every played move
-		List<Double> afterEvaluations = stockfishService.evaluatePositions(positionsAfter);
+		// Analyze both sets of positions in one Stockfish session.
+		List<String> positionsToAnalyze = new ArrayList<>(positionsBefore);
+		positionsToAnalyze.addAll(positionsAfter);
+		List<StockfishService.PositionAnalysis> stockfishResults =
+				stockfishService.analyzePositions(positionsToAnalyze);
 
 		List<MoveAnalysis> analyses = new ArrayList<>();
 
 		for (int i = 0; i < moves.size(); i++) {
 
 			String fenBefore = positionsBefore.get(i);
-			
+
 			String fenAfter = positionsAfter.get(i);
 
 			Move move = moves.get(i);
 
 			String playedMove = move.toString();
 
-			String[] stockfishResult = stockfishResults.get(i).split("\\|");
-
-			String bestMove = stockfishResult[0];
-
-			double beforeEvaluation = Double.parseDouble(stockfishResult[1]);
-
-			double afterEvaluation = afterEvaluations.get(i);
+			StockfishService.PositionAnalysis beforeAnalysis = stockfishResults.get(i);
+			String bestMove = beforeAnalysis.bestMove();
+			double beforeEvaluation = beforeAnalysis.evaluation();
+			double afterEvaluation = stockfishResults.get(moves.size() + i).evaluation();
+			boolean whiteMoved = isWhiteToMove(fenBefore);
 
 			/*
 			 * Stockfish evaluation is from the perspective of the side to move.
 			 *
 			 * First convert everything to White's perspective.
 			 */
-			double beforeWhite = toWhitePerspective(beforeEvaluation, i);
+			double beforeWhite = toWhitePerspective(beforeEvaluation, fenBefore);
 
-			double afterWhite = toWhitePerspective(afterEvaluation, i + 1);
+			double afterWhite = toWhitePerspective(afterEvaluation, fenAfter);
 
 			/*
 			 * Now convert both evaluations to the perspective of the player who made the
 			 * move.
 			 */
-			double beforeForPlayer = toPlayerPerspective(beforeWhite, i);
+			double beforeForPlayer = toPlayerPerspective(beforeWhite, whiteMoved);
 
-			double afterForPlayer = toPlayerPerspective(afterWhite, i);
+			double afterForPlayer = toPlayerPerspective(afterWhite, whiteMoved);
 
 			/*
 			 * Positive loss means the player's move made the position worse.
@@ -130,7 +131,7 @@ public class ChessAnalysisService {
 
 			} else {
 
-				classification = classifyMove(lossPawns, playedMove, bestMove, beforePawns, afterPawns);
+				classification = classifyMove(lossPawns, beforePawns, afterPawns);
 			}
 
 			analyses.add(new MoveAnalysis(i + 1, playedMove, bestMove, fenBefore, fenAfter, beforePawns, afterPawns,
@@ -141,7 +142,7 @@ public class ChessAnalysisService {
 		 * Select important moments belonging only to the configured player.
 		 */
 		List<MoveAnalysis> importantMoments = analyses.stream()
-				.filter(move -> isPlayerMove(move.moveNumber(), playerColor)).filter(this::isImportantMoment)
+				.filter(move -> isPlayerMove(move.fenBefore(), playerColor)).filter(this::isImportantMoment)
 				.sorted((a, b) -> Double.compare(b.evaluationLoss(), a.evaluationLoss())).limit(10)
 				.sorted((a, b) -> Integer.compare(a.moveNumber(), b.moveNumber())).toList();
 
@@ -157,41 +158,27 @@ public class ChessAnalysisService {
 				importantMoments);
 	}
 
-	private boolean isPlayerMove(int moveNumber, String playerColor) {
-
-		if ("WHITE".equalsIgnoreCase(playerColor)) {
-			return moveNumber % 2 == 1;
-		}
-
-		return moveNumber % 2 == 0;
+	private boolean isPlayerMove(String fenBefore, String playerColor) {
+		return isWhiteToMove(fenBefore) == "WHITE".equalsIgnoreCase(playerColor);
 	}
 
-	private double toWhitePerspective(double evaluation, int positionIndex) {
-
-		/*
-		 * Even position index: White is to move. Odd position index: Black is to move.
-		 */
-		if (positionIndex % 2 == 0) {
-			return evaluation;
+	private boolean isWhiteToMove(String fen) {
+		String[] fields = fen.split("\\s+");
+		if (fields.length < 2 || (!"w".equals(fields[1]) && !"b".equals(fields[1]))) {
+			throw new IllegalArgumentException("Invalid FEN side-to-move field");
 		}
-
-		return -evaluation;
+		return "w".equals(fields[1]);
 	}
 
-	private double toPlayerPerspective(double whiteEvaluation, int moveIndex) {
-
-		/*
-		 * Even move index: White made the move. Odd move index: Black made the move.
-		 */
-		if (moveIndex % 2 == 0) {
-			return whiteEvaluation;
-		}
-
-		return -whiteEvaluation;
+	private double toWhitePerspective(double evaluation, String fen) {
+		return isWhiteToMove(fen) ? evaluation : -evaluation;
 	}
 
-	private String classifyMove(double loss, String playedMove, String bestMove, double beforeEvaluation,
-			double afterEvaluation) {
+	private double toPlayerPerspective(double whiteEvaluation, boolean whiteMoved) {
+		return whiteMoved ? whiteEvaluation : -whiteEvaluation;
+	}
+
+	private String classifyMove(double loss, double beforeEvaluation, double afterEvaluation) {
 
 		if (loss < 0.30) {
 			return "GOOD";
