@@ -79,7 +79,43 @@ class ChessAnalysisServiceTests {
 		assertNull(move43.evaluationAfter());
 		assertNull(move43.evaluationLoss());
 		assertEquals(-3, move43.mateAfter());
-		assertEquals("BLUNDER", move43.classification());
+		assertEquals("MISSED_MATE_ESCAPE", move43.classification());
+	}
+
+	@Test
+	void consecutivePositionEvaluationsAreIdenticalAcrossAdjacentMoves() {
+		PgnService pgnService = new PgnService();
+		String pgn = longKnightGame(46);
+		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
+			@Override
+			public List<PositionAnalysis> analyzePositions(List<String> positions) {
+				return positions.stream().map(fen -> {
+					String[] fields = fen.split("\\s+");
+					int whiteCentipawns = Math.floorMod(fen.hashCode(), 601) - 300;
+					int sideToMoveCentipawns = "w".equals(fields[1])
+							? whiteCentipawns
+							: -whiteCentipawns;
+					return new PositionAnalysis("g1f3", ChessEvaluation.centipawns(sideToMoveCentipawns));
+				}).toList();
+			}
+		};
+
+		ChessAnalysisService service = new ChessAnalysisService(
+				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
+		ChessAnalysisResponse response = service.analyze(pgn);
+
+		assertEquals(46, response.moves().size());
+		for (int index = 0; index < response.moves().size() - 1; index++) {
+			var current = response.moves().get(index);
+			var next = response.moves().get(index + 1);
+			assertEquals(current.fenAfter(), next.fenBefore());
+			assertEquals(current.evaluationAfter(), next.evaluationBefore());
+			assertEquals(current.mateAfter(), next.mateBefore());
+			assertEquals(current.positionAfterStatus(), next.positionBeforeStatus());
+		}
+		for (int moveNumber : List.of(19, 20, 21, 27, 28, 29, 30, 40, 43, 44, 45, 46)) {
+			assertEquals(moveNumber, response.moves().get(moveNumber - 1).moveNumber());
+		}
 	}
 
 	private String longKnightGame(int plyCount) {

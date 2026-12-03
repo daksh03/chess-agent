@@ -45,15 +45,15 @@ public class StockfishService {
 			return List.of();
 		}
 
-		List<PositionAnalysis> terminalResults = new ArrayList<>(positions.size());
+		List<PositionState> positionStates = new ArrayList<>(positions.size());
 		boolean allPositionsTerminal = true;
 		for (String fen : positions) {
-			PositionAnalysis terminalResult = analyzeTerminalPosition(fen);
-			terminalResults.add(terminalResult);
-			allPositionsTerminal &= terminalResult != null;
+			PositionState positionState = getPositionState(fen);
+			positionStates.add(positionState);
+			allPositionsTerminal &= positionState.terminalAnalysis() != null;
 		}
 		if (allPositionsTerminal) {
-			return List.copyOf(terminalResults);
+			return positionStates.stream().map(PositionState::terminalAnalysis).toList();
 		}
 
 		Process process = null;
@@ -71,10 +71,12 @@ public class StockfishService {
 				initialize(writer, output);
 
 				for (int i = 0; i < positions.size(); i++) {
-					PositionAnalysis terminalResult = terminalResults.get(i);
-					results.add(terminalResult == null
+					PositionState positionState = positionStates.get(i);
+					PositionAnalysis analysis = positionState.terminalAnalysis() == null
 							? analyzePosition(writer, output, positions.get(i))
-							: terminalResult);
+							: positionState.terminalAnalysis();
+					results.add(new PositionAnalysis(analysis.bestMove(),
+							analysis.evaluation().withPositionStatus(positionState.status())));
 				}
 
 				sendCommand(writer, "quit");
@@ -150,18 +152,23 @@ public class StockfishService {
 		return new PositionAnalysis(bestMove, evaluation);
 	}
 
-	private PositionAnalysis analyzeTerminalPosition(String fen) {
+	PositionState getPositionState(String fen) {
 		Board board = new Board();
 		board.loadFromFen(fen);
-		if (!board.legalMoves().isEmpty()) {
-			return null;
+		if (board.legalMoves().isEmpty()) {
+			boolean whiteToMove = isWhiteToMove(fen);
+			if (board.isMated()) {
+				return new PositionState(ChessEvaluation.PositionStatus.CHECKMATE,
+						new PositionAnalysis("(none)", ChessEvaluation.checkmate(!whiteToMove)));
+			}
+			return new PositionState(ChessEvaluation.PositionStatus.STALEMATE,
+					new PositionAnalysis("(none)", ChessEvaluation.stalemate()));
 		}
 
-		boolean whiteToMove = isWhiteToMove(fen);
-		if (board.isMated()) {
-			return new PositionAnalysis("(none)", ChessEvaluation.checkmate(!whiteToMove));
-		}
-		return new PositionAnalysis("(none)", ChessEvaluation.stalemate());
+		ChessEvaluation.PositionStatus status = board.isKingAttacked()
+				? ChessEvaluation.PositionStatus.CHECK
+				: ChessEvaluation.PositionStatus.ACTIVE;
+		return new PositionState(status, null);
 	}
 
 	private boolean isWhiteToMove(String fen) {
@@ -250,6 +257,9 @@ public class StockfishService {
 	}
 
 	public record PositionAnalysis(String bestMove, ChessEvaluation evaluation) {
+	}
+
+	record PositionState(ChessEvaluation.PositionStatus status, PositionAnalysis terminalAnalysis) {
 	}
 
 	private record OutputLine(String line, IOException error, boolean endOfStream) {

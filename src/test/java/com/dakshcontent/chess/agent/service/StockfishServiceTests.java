@@ -42,6 +42,16 @@ class StockfishServiceTests {
 	}
 
 	@Test
+	void identifiesCheckWithLegalMovesWithoutTreatingItAsCheckmate() {
+		String checkFen = "4k3/8/8/8/8/8/8/4R1K1 b - - 0 1";
+
+		StockfishService.PositionState state = service.getPositionState(checkFen);
+
+		assertEquals(ChessEvaluation.PositionStatus.CHECK, state.status());
+		assertNull(state.terminalAnalysis());
+	}
+
+	@Test
 	void identifiesStalemateWithoutStartingStockfish() {
 		String stalemateFen = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
 

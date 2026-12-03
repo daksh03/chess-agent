@@ -42,13 +42,7 @@ public class ChessAnalysisService {
 		/*
 		 * Determine which side belongs to the configured player.
 		 */
-		boolean playerIsWhite;
-
-		if (playerName.equalsIgnoreCase(whitePlayer)) {
-			playerIsWhite = true;
-		} else if (playerName.equalsIgnoreCase(blackPlayer)) {
-			playerIsWhite = false;
-		} else {
+		if (!playerName.equalsIgnoreCase(whitePlayer) && !playerName.equalsIgnoreCase(blackPlayer)) {
 			throw new IllegalArgumentException("Configured player '" + playerName + "' was not found in PGN. "
 					+ "White: " + whitePlayer + ", Black: " + blackPlayer);
 		}
@@ -99,8 +93,7 @@ public class ChessAnalysisService {
 					beforeEvaluation.status().name(), afterEvaluation.status().name()));
 		}
 
-		List<MoveAnalysis> importantMoments =
-				moveEvaluationService.selectImportantMoments(analyses, playerIsWhite);
+		List<MoveAnalysis> importantMoments = moveEvaluationService.selectImportantMoments(analyses);
 
 		/*
 		 * Get remaining PGN metadata.

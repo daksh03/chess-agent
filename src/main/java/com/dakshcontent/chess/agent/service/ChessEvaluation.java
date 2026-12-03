@@ -9,9 +9,9 @@ public record ChessEvaluation(Integer centipawns, Integer mate, PositionStatus s
 		if (centipawns != null && mate != null) {
 			throw new IllegalArgumentException("Evaluation cannot be both centipawns and mate");
 		}
-		if (status == PositionStatus.ACTIVE
+		if ((status == PositionStatus.ACTIVE || status == PositionStatus.CHECK)
 				&& ((centipawns == null) == (mate == null) || Integer.valueOf(0).equals(mate))) {
-			throw new IllegalArgumentException("Active evaluation must contain centipawns or a non-zero mate score");
+			throw new IllegalArgumentException("Non-terminal evaluation must contain centipawns or a non-zero mate score");
 		}
 		if (status == PositionStatus.CHECKMATE && whiteWins == null) {
 			throw new IllegalArgumentException("Checkmate evaluation must identify the winner");
@@ -53,6 +53,10 @@ public record ChessEvaluation(Integer centipawns, Integer mate, PositionStatus s
 				mate == null ? null : -mate, status, whiteWins);
 	}
 
+	public ChessEvaluation withPositionStatus(PositionStatus positionStatus) {
+		return new ChessEvaluation(centipawns, mate, positionStatus, whiteWins);
+	}
+
 	public boolean isMate() {
 		return mate != null;
 	}
@@ -63,6 +67,10 @@ public record ChessEvaluation(Integer centipawns, Integer mate, PositionStatus s
 
 	public boolean isStalemate() {
 		return status == PositionStatus.STALEMATE;
+	}
+
+	public boolean isCheck() {
+		return status == PositionStatus.CHECK;
 	}
 
 	public boolean mateWinnerIsWhite() {
@@ -81,6 +89,7 @@ public record ChessEvaluation(Integer centipawns, Integer mate, PositionStatus s
 
 	public enum PositionStatus {
 		ACTIVE,
+		CHECK,
 		CHECKMATE,
 		STALEMATE
 	}

@@ -1,6 +1,7 @@
 package com.dakshcontent.chess.agent.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
@@ -82,7 +83,7 @@ class MoveEvaluationServiceTests {
 	void doesNotCalculateCentipawnLossAcrossMateTransition() {
 		assertNull(service.calculateEvaluationLoss(
 				ChessEvaluation.centipawns(492), ChessEvaluation.mate(-3), true));
-		assertEquals("BLUNDER", service.classify(ChessEvaluation.centipawns(492),
+		assertEquals("MISSED_MATE_ESCAPE", service.classify(ChessEvaluation.centipawns(492),
 				ChessEvaluation.mate(-3), true, null, "g1f3", "d2d4"));
 	}
 
@@ -90,9 +91,13 @@ class MoveEvaluationServiceTests {
 	void recognizesForcedMateAndCheckmateSeparately() {
 		assertEquals("FORCED_MATE", service.classify(ChessEvaluation.centipawns(0),
 				ChessEvaluation.mate(4), true, null, "f7f8", "a2a3"));
+		assertEquals("MISSED_MATE_ESCAPE", service.classify(ChessEvaluation.centipawns(0),
+				ChessEvaluation.mate(-4), true, null, "f7f8", "a2a3"));
+		assertEquals("MISTAKE", service.classify(ChessEvaluation.mate(-2),
+				ChessEvaluation.mate(-5), false, null, "a2a3", "a2a4"));
 		assertEquals("CHECKMATE", service.classify(ChessEvaluation.centipawns(300),
 				ChessEvaluation.checkmate(true), true, null, "g6g7", "a2a3"));
-		assertEquals("BLUNDER", service.classify(ChessEvaluation.centipawns(300),
+		assertEquals("CHECKMATE", service.classify(ChessEvaluation.centipawns(300),
 				ChessEvaluation.checkmate(false), true, null, "g6g7", "a2a3"));
 	}
 
@@ -102,7 +107,7 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(100), true, null, "a2a3", "b2b3"));
 		assertEquals("GOOD", service.classify(ChessEvaluation.mate(-5),
 				ChessEvaluation.centipawns(-100), true, null, "a2a3", "b2b3"));
-		assertEquals("MISTAKE", service.classify(ChessEvaluation.mate(-5),
+		assertEquals("FORCED_MATE", service.classify(ChessEvaluation.mate(-5),
 				ChessEvaluation.mate(-2), true, null, "a2a3", "b2b3"));
 		assertEquals("MISTAKE", service.classify(ChessEvaluation.mate(2),
 				ChessEvaluation.mate(5), true, null, "a2a3", "b2b3"));
@@ -118,20 +123,35 @@ class MoveEvaluationServiceTests {
 	}
 
 	@Test
-	void selectsPlayerMomentsBySeverityAndGroupsConsecutiveTacticalErrors() {
-		List<MoveAnalysis> moments = service.selectImportantMoments(List.of(
+	void selectsBothPlayersMomentsWithoutDroppingDistinctMovesOrDuplicates() {
+		MoveAnalysis move20 = move(20, "BLUNDER", 3.0, "b");
+		MoveAnalysis turningPoint = new MoveAnalysis(28, "Qh7+", "Qh7+", "fen w", "fen b",
+				-2.0, 2.0, -4.0, "GOOD", null, null, "ACTIVE", "CHECK");
+		List<MoveAnalysis> fullAnalysis = List.of(
 				move(19, "MISTAKE", 1.2, "w"),
-				move(20, "BLUNDER", 3.0, "b"),
+				move20,
 				move(21, "BLUNDER", 2.5, "w"),
+				turningPoint,
 				move(30, "INACCURACY", 0.6, "w"),
 				move(32, "BRILLIANT", -0.1, "w"),
 				move(40, "FORCED_MATE", null, "w"),
 				move(43, "BLUNDER", null, "w"),
 				move(44, "CHECKMATE", null, "b"),
 				move(45, "MISTAKE", 1.4, "w"),
-				move(46, "BLUNDER", 2.2, "b")), true);
+				move(46, "BLUNDER", 2.2, "b"),
+				move20);
+		List<MoveAnalysis> moments = service.selectImportantMoments(fullAnalysis);
 
-		assertEquals(List.of(21, 30, 32, 40, 43), moments.stream().map(MoveAnalysis::moveNumber).toList());
+		assertEquals(List.of(19, 20, 21, 28, 30, 32, 40, 43, 44, 45, 46),
+				moments.stream().map(MoveAnalysis::moveNumber).toList());
+		for (MoveAnalysis moment : moments) {
+			MoveAnalysis correspondingMove = fullAnalysis.stream()
+					.filter(move -> move.moveNumber() == moment.moveNumber()
+							&& move.playedMove().equals(moment.playedMove()))
+					.findFirst()
+					.orElseThrow();
+			assertSame(correspondingMove, moment);
+		}
 	}
 
 	private String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved) {
