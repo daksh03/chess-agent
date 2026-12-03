@@ -96,7 +96,7 @@ class StockfishServiceTests {
 				    uci) echo 'id name FakeStockfish'; echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100 nodes 10'; echo 'bestmove e2e4' ;;
-				    'go depth 1 searchmoves e2e4') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove e2e4' ;;
+				    'go searchmoves e2e4 depth 1') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove e2e4' ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -116,10 +116,10 @@ class StockfishServiceTests {
 				batch.matchedMoveAnalyses().get(request).status());
 		List<String> commands = Files.readAllLines(log);
 		assertTrue(commands.contains("go depth 1"));
-		assertTrue(commands.contains("go depth 1 searchmoves e2e4"));
-		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go depth 1 searchmoves e2e4"));
+		assertTrue(commands.contains("go searchmoves e2e4 depth 1"));
+		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go searchmoves e2e4 depth 1"));
 		assertEquals(1, commands.stream().filter("uci"::equals).count());
-		assertEquals(1, commands.stream().filter("go depth 1 searchmoves e2e4"::equals).count());
+		assertEquals(1, commands.stream().filter("go searchmoves e2e4 depth 1"::equals).count());
 	}
 
 	@Test
@@ -142,7 +142,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go depth 1 searchmoves e2e4')
+				    'go searchmoves e2e4 depth 1')
 				      echo 'info depth 1 score cp 50 lowerbound'
 				      echo 'bestmove e2e4'
 				      ;;
@@ -174,7 +174,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go depth 1 searchmoves e2e4') exit 1 ;;
+				    'go searchmoves e2e4 depth 1') exit 1 ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -205,7 +205,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go depth 1 searchmoves e2e4') sleep 1 & ;;
+				    'go searchmoves e2e4 depth 1') sleep 1 & ;;
 				    stop) echo 'bestmove e2e4' ;;
 				    quit) exit 0 ;;
 				  esac

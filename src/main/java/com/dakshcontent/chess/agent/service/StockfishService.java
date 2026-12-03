@@ -238,7 +238,7 @@ public class StockfishService {
 		sendCommand(writer, "position fen " + fen);
 		sendCommand(writer, searchMove == null
 				? "go depth " + depth
-				: "go depth " + depth + " searchmoves " + searchMove);
+				: "go searchmoves " + searchMove + " depth " + depth);
 
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 		String bestMove = null;

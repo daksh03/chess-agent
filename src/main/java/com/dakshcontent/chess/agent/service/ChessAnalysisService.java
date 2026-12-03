@@ -121,7 +121,7 @@ public class ChessAnalysisService {
 					bestMoveScore, playedMoveScore, whiteMoved);
 			String classification = moveEvaluationService.classifyMatched(
 					beforeEvaluation, afterEvaluation, bestMoveScore, playedMoveScore,
-					whiteMoved, matchedMoveLoss, playedMove, bestMove);
+					whiteMoved, matchedAnalysis.status(), matchedMoveLoss, playedMove, bestMove);
 
 			int plyNumber = i + 1;
 			analyses.add(new MoveAnalysis(plyNumber, playedMove, bestMove, fenBefore, fenAfter,

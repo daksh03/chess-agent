@@ -21,7 +21,7 @@ public class MoveEvaluationService {
 	private static final double DEFAULT_ALREADY_LOST_THRESHOLD = -2.0;
 	private static final double DEFAULT_BLUNDER_STARTING_ADVANTAGE = 1.5;
 	private static final double DEFAULT_RETAINED_WINNING_ADVANTAGE = 0.5;
-	private static final double MATCHED_SCORE_TOLERANCE = 0.10;
+	private static final double DEFAULT_MATCHED_SCORE_TOLERANCE = 0.10;
 	private static final double TACTICAL_SWING_THRESHOLD = 2.0;
 	private static final double IMPORTANT_TURNING_POINT_ADVANTAGE = 1.5;
 	private static final double BRILLIANT_MAX_LOSS = 0.05;
@@ -35,11 +35,21 @@ public class MoveEvaluationService {
 	private final double alreadyLostThreshold;
 	private final double blunderStartingAdvantage;
 	private final double retainedWinningAdvantage;
+	private final double matchedScoreTolerance;
 
 	public MoveEvaluationService() {
 		this(DEFAULT_INACCURACY_THRESHOLD, DEFAULT_IMPORTANT_INACCURACY_THRESHOLD,
 				DEFAULT_MISTAKE_THRESHOLD, DEFAULT_BLUNDER_THRESHOLD, DEFAULT_ALREADY_LOST_THRESHOLD,
-				DEFAULT_BLUNDER_STARTING_ADVANTAGE, DEFAULT_RETAINED_WINNING_ADVANTAGE);
+				DEFAULT_BLUNDER_STARTING_ADVANTAGE, DEFAULT_RETAINED_WINNING_ADVANTAGE,
+				DEFAULT_MATCHED_SCORE_TOLERANCE);
+	}
+
+	public MoveEvaluationService(double inaccuracyThreshold, double importantInaccuracyThreshold,
+			double mistakeThreshold, double blunderThreshold, double alreadyLostThreshold,
+			double blunderStartingAdvantage, double retainedWinningAdvantage) {
+		this(inaccuracyThreshold, importantInaccuracyThreshold, mistakeThreshold, blunderThreshold,
+				alreadyLostThreshold, blunderStartingAdvantage, retainedWinningAdvantage,
+				DEFAULT_MATCHED_SCORE_TOLERANCE);
 	}
 
 	@Autowired
@@ -50,11 +60,12 @@ public class MoveEvaluationService {
 			@Value("${chess.classification.blunder-threshold:2.0}") double blunderThreshold,
 			@Value("${chess.classification.already-lost-threshold:-2.0}") double alreadyLostThreshold,
 			@Value("${chess.classification.winning-position-threshold:1.5}") double blunderStartingAdvantage,
-			@Value("${chess.classification.retained-winning-advantage:0.5}") double retainedWinningAdvantage) {
+			@Value("${chess.classification.retained-winning-advantage:0.5}") double retainedWinningAdvantage,
+			@Value("${chess.classification.matched-score-tolerance:0.10}") double matchedScoreTolerance) {
 		if (!Double.isFinite(inaccuracyThreshold) || !Double.isFinite(importantInaccuracyThreshold)
 				|| !Double.isFinite(mistakeThreshold) || !Double.isFinite(blunderThreshold)
 				|| !Double.isFinite(alreadyLostThreshold) || !Double.isFinite(blunderStartingAdvantage)
-				|| !Double.isFinite(retainedWinningAdvantage)) {
+				|| !Double.isFinite(retainedWinningAdvantage) || !Double.isFinite(matchedScoreTolerance)) {
 			throw new IllegalArgumentException("Classification thresholds must be finite numbers");
 		}
 		if (inaccuracyThreshold < 0 || mistakeThreshold <= inaccuracyThreshold
@@ -67,7 +78,8 @@ public class MoveEvaluationService {
 					"Important-inaccuracy threshold must be at least the inaccuracy threshold and below mistake");
 		}
 		if (alreadyLostThreshold >= 0 || blunderStartingAdvantage <= 0
-				|| retainedWinningAdvantage < 0 || retainedWinningAdvantage >= blunderStartingAdvantage) {
+				|| retainedWinningAdvantage < 0 || retainedWinningAdvantage >= blunderStartingAdvantage
+				|| matchedScoreTolerance < 0 || matchedScoreTolerance >= inaccuracyThreshold) {
 			throw new IllegalArgumentException("Classification position thresholds are inconsistent");
 		}
 		this.inaccuracyThreshold = inaccuracyThreshold;
@@ -77,6 +89,7 @@ public class MoveEvaluationService {
 		this.alreadyLostThreshold = alreadyLostThreshold;
 		this.blunderStartingAdvantage = blunderStartingAdvantage;
 		this.retainedWinningAdvantage = retainedWinningAdvantage;
+		this.matchedScoreTolerance = matchedScoreTolerance;
 	}
 
 	public ChessEvaluation normalizeForWhite(ChessEvaluation evaluation, String fen) {
@@ -107,8 +120,7 @@ public class MoveEvaluationService {
 		int moverPerspectivePlayed = whiteMoved
 				? playedMoveScore.centipawns()
 				: -playedMoveScore.centipawns();
-		double loss = (moverPerspectiveBest - moverPerspectivePlayed) / 100.0;
-		return Math.abs(loss) <= MATCHED_SCORE_TOLERANCE ? 0.0 : loss;
+		return (moverPerspectiveBest - moverPerspectivePlayed) / 100.0;
 	}
 
 	public String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved,
@@ -146,12 +158,16 @@ public class MoveEvaluationService {
 
 	public String classifyMatched(ChessEvaluation beforePosition, ChessEvaluation afterPosition,
 			ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore, boolean whiteMoved,
-			Double matchedMoveLoss, String playedMove, String bestMove) {
+			StockfishService.MatchedStatus matchedStatus, Double matchedMoveLoss,
+			String playedMove, String bestMove) {
 		if (afterPosition.isCheckmate()) {
 			return "CHECKMATE";
 		}
 		if (afterPosition.isMate()) {
 			return classifyPositionMate(beforePosition, afterPosition, whiteMoved);
+		}
+		if (matchedStatus == null || matchedStatus == StockfishService.MatchedStatus.UNAVAILABLE) {
+			return "UNAVAILABLE";
 		}
 		if (bestMoveScore != null && playedMoveScore != null
 				&& (bestMoveScore.isMate() || playedMoveScore.isMate())) {
@@ -163,6 +179,12 @@ public class MoveEvaluationService {
 		if (matchedMoveLoss == null
 				|| bestMoveScore.centipawns() == null || playedMoveScore.centipawns() == null) {
 			return "UNAVAILABLE";
+		}
+		if (matchedMoveLoss < 0) {
+			return "INCONCLUSIVE";
+		}
+		if (matchedMoveLoss <= matchedScoreTolerance) {
+			return "GOOD";
 		}
 
 		double bestForMover = (whiteMoved
@@ -258,19 +280,21 @@ public class MoveEvaluationService {
 			return true;
 		}
 		if ("MISTAKE".equals(move.classification())) {
-			Double loss = momentEvaluationLoss(move);
+			if (!hasMatchedEvaluation(move)) {
+				return true;
+			}
+			Double loss = move.matchedMoveLoss();
 			return loss == null || loss >= mistakeThreshold;
 		}
 		return "INACCURACY".equals(move.classification())
-				&& momentEvaluationLoss(move) != null
-				&& momentEvaluationLoss(move) >= importantInaccuracyThreshold;
+				&& hasMatchedEvaluation(move)
+				&& move.matchedMoveLoss() != null
+				&& move.matchedMoveLoss() >= importantInaccuracyThreshold;
 	}
 
-	private Double momentEvaluationLoss(MoveAnalysis move) {
-		return ("AVAILABLE".equals(move.matchedEvaluationStatus())
-				|| "MATE_COMPARISON".equals(move.matchedEvaluationStatus()))
-				? move.matchedMoveLoss()
-				: move.evaluationLoss();
+	private boolean hasMatchedEvaluation(MoveAnalysis move) {
+		return "AVAILABLE".equals(move.matchedEvaluationStatus())
+				|| "MATE_COMPARISON".equals(move.matchedEvaluationStatus());
 	}
 
 	private boolean isTacticalTurningPoint(MoveAnalysis move) {
