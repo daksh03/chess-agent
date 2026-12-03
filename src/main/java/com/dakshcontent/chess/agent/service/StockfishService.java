@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -31,9 +32,17 @@ public class StockfishService {
 	private final String stockfishPath;
 	private final int depth;
 	private final long timeoutMs;
+	private final long analysisTimeoutMs;
 
 	public StockfishService(@Value("${stockfish.path}") String stockfishPath,
 			@Value("${stockfish.depth}") int depth, @Value("${stockfish.timeout-ms:120000}") long timeoutMs) {
+		this(stockfishPath, depth, timeoutMs, 600_000);
+	}
+
+	@Autowired
+	public StockfishService(@Value("${stockfish.path}") String stockfishPath,
+			@Value("${stockfish.depth}") int depth, @Value("${stockfish.timeout-ms:120000}") long timeoutMs,
+			@Value("${chess.analysis.timeout-ms:600000}") long analysisTimeoutMs) {
 		if (stockfishPath == null || stockfishPath.isBlank()) {
 			throw new IllegalArgumentException("Stockfish path must not be empty");
 		}
@@ -43,9 +52,13 @@ public class StockfishService {
 		if (timeoutMs <= 0) {
 			throw new IllegalArgumentException("Stockfish timeout must be positive");
 		}
+		if (analysisTimeoutMs <= 0) {
+			throw new IllegalArgumentException("Overall analysis timeout must be positive");
+		}
 		this.stockfishPath = stockfishPath;
 		this.depth = depth;
 		this.timeoutMs = timeoutMs;
+		this.analysisTimeoutMs = analysisTimeoutMs;
 	}
 
 	public List<PositionAnalysis> analyzePositions(List<String> positions) {
@@ -54,6 +67,23 @@ public class StockfishService {
 
 	public AnalysisBatch analyzePositionsWithPlayedMoves(
 			List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+		long analysisStartedAt = System.nanoTime();
+		return analyzePositionsWithPlayedMoves(positions, playedMoveRequests, analysisStartedAt,
+				analysisDeadlineAfter(analysisStartedAt));
+	}
+
+	long analysisDeadlineAfter(long analysisStartedAt) {
+		return deadlineAfter(analysisStartedAt, analysisTimeoutMs);
+	}
+
+	void ensureAnalysisTimeRemaining(long analysisDeadline, long analysisStartedAt, String operation) {
+		if (remainingNanos(analysisDeadline) <= 0) {
+			throw analysisTimeout(analysisStartedAt, operation);
+		}
+	}
+
+	AnalysisBatch analyzePositionsWithPlayedMoves(List<String> positions,
+			List<PlayedMoveRequest> playedMoveRequests, long analysisStartedAt, long analysisDeadline) {
 		if (positions.isEmpty()) {
 			if (playedMoveRequests.isEmpty()) {
 				return new AnalysisBatch(List.of(), Map.of());
@@ -65,6 +95,7 @@ public class StockfishService {
 		Map<String, PositionState> positionStateByFen = new LinkedHashMap<>();
 		boolean allPositionsTerminal = true;
 		for (String fen : positions) {
+			ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "checking game positions");
 			PositionState positionState = getPositionState(fen);
 			positionStates.add(positionState);
 			positionStateByFen.put(fen, positionState);
@@ -72,8 +103,9 @@ public class StockfishService {
 		}
 
 		Set<PlayedMoveRequest> uniqueRequests = new LinkedHashSet<>(playedMoveRequests);
-		validatePlayedMoveRequests(uniqueRequests, positionStateByFen);
+		validatePlayedMoveRequests(uniqueRequests, positionStateByFen, analysisDeadline, analysisStartedAt);
 		if (allPositionsTerminal && uniqueRequests.isEmpty()) {
+			ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "completing position analysis");
 			return new AnalysisBatch(positionStates.stream().map(PositionState::terminalAnalysis).toList(), Map.of());
 		}
 
@@ -81,22 +113,31 @@ public class StockfishService {
 		List<PositionAnalysis> results = new ArrayList<>(positions.size());
 		Map<String, PositionAnalysis> analysesByFen = new LinkedHashMap<>();
 		Map<PlayedMoveRequest, MatchedMoveAnalysis> matchedAnalyses = new LinkedHashMap<>();
+		Map<String, Integer> positionNumberByFen = new LinkedHashMap<>();
+		for (int index = 0; index < positions.size(); index++) {
+			positionNumberByFen.putIfAbsent(positions.get(index), index + 1);
+		}
+		BufferedReader engineReader = null;
 
 		try {
 			if (!allPositionsTerminal || !uniqueRequests.isEmpty()) {
+				ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "starting Stockfish");
 				process = startStockfish();
+				engineReader = new BufferedReader(
+						new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
 				try (BufferedWriter writer = new BufferedWriter(
-						new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
-						BufferedReader reader = new BufferedReader(
-								new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+						new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8))) {
 					BlockingQueue<OutputLine> output = new LinkedBlockingQueue<>();
-					startOutputReader(reader, output);
-					initialize(writer, output);
+					startOutputReader(engineReader, output);
+					initialize(writer, output, analysisDeadline, analysisStartedAt);
 
 					for (int i = 0; i < positions.size(); i++) {
+						ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt,
+								"before unrestricted search for position " + (i + 1));
 						PositionState positionState = positionStates.get(i);
 						PositionAnalysis analysis = positionState.terminalAnalysis() == null
-								? analyzePosition(writer, output, positions.get(i))
+								? analyzePosition(writer, output, positions.get(i), i + 1,
+										analysisDeadline, analysisStartedAt)
 								: positionState.terminalAnalysis();
 						PositionAnalysis withStatus = new PositionAnalysis(analysis.bestMove(),
 								analysis.evaluation().withPositionStatus(positionState.status()));
@@ -110,6 +151,9 @@ public class StockfishService {
 					int matchedSearchCount = 0;
 					int matchedSearchSkippedCount = 0;
 					for (PlayedMoveRequest request : uniqueRequests) {
+						int positionNumber = positionNumberByFen.getOrDefault(request.fen(), 0);
+						ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt,
+								"before matched search for position " + positionNumber);
 						PositionAnalysis rootAnalysis = analysesByFen.get(request.fen());
 						if (rootAnalysis == null || rootAnalysis.evaluation().isCheckmate()
 								|| rootAnalysis.evaluation().isStalemate()) {
@@ -138,7 +182,9 @@ public class StockfishService {
 						try {
 							matchedSearchCount++;
 							SearchResult playedSearch = searchPosition(writer, output,
-									request.fen(), request.playedMove());
+									request.fen(), request.playedMove(), "matched",
+									"position " + positionNumber + " move " + request.playedMove(),
+									analysisDeadline, analysisStartedAt);
 							String diagnostic = playedSearch.diagnostic();
 							if (diagnostic == null && !request.playedMove().equals(playedSearch.bestMove())) {
 								diagnostic = "Restricted search did not return the requested move.";
@@ -181,6 +227,7 @@ public class StockfishService {
 				matchedAnalyses.putIfAbsent(request, MatchedMoveAnalysis.unavailable(
 						null, "No matched search result was produced."));
 			}
+			ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "completing Stockfish analysis");
 			return new AnalysisBatch(List.copyOf(results), Map.copyOf(matchedAnalyses));
 		} catch (IOException e) {
 			throw new IllegalStateException("Failed to communicate with Stockfish", e);
@@ -189,12 +236,14 @@ public class StockfishService {
 			throw new IllegalStateException("Interrupted while communicating with Stockfish", e);
 		} finally {
 			stopProcess(process);
+			closeReader(engineReader);
 		}
 	}
 
 	private void validatePlayedMoveRequests(Set<PlayedMoveRequest> requests,
-			Map<String, PositionState> positionStateByFen) {
+			Map<String, PositionState> positionStateByFen, long analysisDeadline, long analysisStartedAt) {
 		for (PlayedMoveRequest request : requests) {
+			ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "validating played moves");
 			PositionState positionState = positionStateByFen.get(request.fen());
 			if (positionState == null) {
 				throw new IllegalArgumentException("Played-move request references an unanalyzed root FEN");
@@ -228,18 +277,23 @@ public class StockfishService {
 		thread.start();
 	}
 
-	private void initialize(BufferedWriter writer, BlockingQueue<OutputLine> output)
+	private void initialize(BufferedWriter writer, BlockingQueue<OutputLine> output,
+			long analysisDeadline, long analysisStartedAt)
 			throws IOException, InterruptedException {
+		ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "initializing Stockfish");
 		sendCommand(writer, "uci");
-		waitFor(output, "uciok");
+		waitFor(output, "uciok", analysisDeadline, analysisStartedAt, "waiting for uciok");
 
+		ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "initializing Stockfish readiness");
 		sendCommand(writer, "isready");
-		waitFor(output, "readyok");
+		waitFor(output, "readyok", analysisDeadline, analysisStartedAt, "waiting for readyok");
 	}
 
-	private PositionAnalysis analyzePosition(BufferedWriter writer, BlockingQueue<OutputLine> output, String fen)
+	private PositionAnalysis analyzePosition(BufferedWriter writer, BlockingQueue<OutputLine> output,
+			String fen, int positionNumber, long analysisDeadline, long analysisStartedAt)
 			throws IOException, InterruptedException {
-		SearchResult result = searchPosition(writer, output, fen, null);
+		SearchResult result = searchPosition(writer, output, fen, null, "unrestricted",
+				"position " + positionNumber, analysisDeadline, analysisStartedAt);
 		if (result.evaluation() == null) {
 			throw new IOException("Stockfish did not return an exact evaluation at depth " + depth);
 		}
@@ -247,20 +301,25 @@ public class StockfishService {
 	}
 
 	private SearchResult searchPosition(BufferedWriter writer, BlockingQueue<OutputLine> output,
-			String fen, String searchMove) throws IOException, InterruptedException {
-		sendCommand(writer, "position fen " + fen);
-		sendCommand(writer, searchMove == null
-				? "go depth " + depth
-				: "go searchmoves " + searchMove + " depth " + depth);
-
-		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+			String fen, String searchMove, String searchType, String location,
+			long analysisDeadline, long analysisStartedAt) throws IOException, InterruptedException {
+		ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, "before " + searchType
+				+ " search for " + location);
+		long searchStartedAt = System.nanoTime();
+		long searchDeadline = earlierDeadline(deadlineAfter(searchStartedAt, timeoutMs), analysisDeadline);
+		LOGGER.info("Stockfish {} search started for {} at depth {}", searchType, location, depth);
 		String bestMove = null;
 		ChessEvaluation evaluation = null;
 		int evaluationDepth = -1;
 
 		try {
+			sendCommand(writer, "position fen " + fen);
+			sendCommand(writer, searchMove == null
+					? "go depth " + depth
+					: "go searchmoves " + searchMove + " depth " + depth);
 			while (bestMove == null) {
-				String line = readLine(output, deadline);
+				String line = readLine(output, searchDeadline, analysisDeadline,
+						analysisStartedAt, searchType + " search for " + location);
 
 				if (line.startsWith("info") && line.contains("score")) {
 					SearchInfo searchInfo = extractSearchInfo(line);
@@ -281,26 +340,48 @@ public class StockfishService {
 				}
 			}
 		} catch (StockfishTimeoutException e) {
+			if (remainingNanos(analysisDeadline) <= 0) {
+				throw analysisTimeout(analysisStartedAt, searchType + " search for " + location);
+			}
+			LOGGER.warn("Stockfish {} search timed out for {} after {} ms (per-search limit)",
+					searchType, location, elapsedMillis(searchStartedAt));
 			if (searchMove == null) {
 				throw e;
 			}
-			cancelSearchAndDrain(writer, output);
+			cancelSearchAndDrain(writer, output, analysisDeadline, analysisStartedAt, location);
 			return new SearchResult(null, null,
 					"Restricted search timed out at depth " + depth + " and was cancelled.");
+		} catch (AnalysisTimeoutException e) {
+			LOGGER.warn("Stockfish {} search reached the overall analysis deadline for {} after {} ms",
+					searchType, location, elapsedMillis(searchStartedAt));
+			throw e;
+		} catch (IOException e) {
+			LOGGER.warn("Stockfish {} search failed for {} after {} ms: {}",
+					searchType, location, elapsedMillis(searchStartedAt), e.getMessage());
+			throw e;
+		} catch (InterruptedException e) {
+			LOGGER.warn("Stockfish {} search interrupted for {} after {} ms",
+					searchType, location, elapsedMillis(searchStartedAt));
+			throw e;
 		}
 
+		LOGGER.info("Stockfish {} search completed for {} in {} ms",
+				searchType, location, elapsedMillis(searchStartedAt));
 		String diagnostic = evaluation == null
 				? "Stockfish returned no exact score at depth " + depth + "."
 				: null;
 		return new SearchResult(bestMove, evaluation, diagnostic);
 	}
 
-	private void cancelSearchAndDrain(BufferedWriter writer, BlockingQueue<OutputLine> output)
+	private void cancelSearchAndDrain(BufferedWriter writer, BlockingQueue<OutputLine> output,
+			long analysisDeadline, long analysisStartedAt, String location)
 			throws IOException, InterruptedException {
 		sendCommand(writer, "stop");
-		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs, 2_000));
+		long cleanupDeadline = deadlineAfter(System.nanoTime(), Math.min(timeoutMs, 2_000));
+		long deadline = earlierDeadline(cleanupDeadline, analysisDeadline);
 		while (true) {
-			if (readLine(output, deadline).startsWith("bestmove")) {
+			if (readLine(output, deadline, analysisDeadline, analysisStartedAt,
+					"cancelling matched search for " + location).startsWith("bestmove")) {
 				return;
 			}
 		}
@@ -339,24 +420,33 @@ public class StockfishService {
 		writer.flush();
 	}
 
-	private void waitFor(BlockingQueue<OutputLine> output, String expected)
+	private void waitFor(BlockingQueue<OutputLine> output, String expected,
+			long analysisDeadline, long analysisStartedAt, String operation)
 			throws IOException, InterruptedException {
-		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-		while (!expected.equals(readLine(output, deadline))) {
+		long operationDeadline = deadlineAfter(System.nanoTime(), timeoutMs);
+		while (!expected.equals(readLine(output, operationDeadline, analysisDeadline,
+				analysisStartedAt, operation))) {
 			// Continue until Stockfish signals that it is ready.
 		}
 	}
 
-	private String readLine(BlockingQueue<OutputLine> output, long deadline)
+	private String readLine(BlockingQueue<OutputLine> output, long operationDeadline,
+			long analysisDeadline, long analysisStartedAt, String operation)
 			throws IOException, InterruptedException {
-		long remainingNanos = deadline - System.nanoTime();
+		ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, operation);
+		long now = System.nanoTime();
+		long remainingOperationNanos = operationDeadline - now;
+		long remainingAnalysisNanos = analysisDeadline - now;
+		long remainingNanos = Math.min(remainingOperationNanos, remainingAnalysisNanos);
 		OutputLine outputLine = remainingNanos > 0
 				? output.poll(remainingNanos, TimeUnit.NANOSECONDS)
 				: null;
 
 		if (outputLine == null) {
+			ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, operation);
 			throw new StockfishTimeoutException("Timed out waiting for Stockfish response");
 		}
+		ensureAnalysisTimeRemaining(analysisDeadline, analysisStartedAt, operation);
 		if (outputLine.error() != null) {
 			throw outputLine.error();
 		}
@@ -365,6 +455,30 @@ public class StockfishService {
 		}
 
 		return outputLine.line();
+	}
+
+	private AnalysisTimeoutException analysisTimeout(long analysisStartedAt, String operation) {
+		long elapsed = elapsedMillis(analysisStartedAt);
+		String message = "Chess analysis exceeded its overall timeout after " + elapsed
+				+ " ms while " + operation + ".";
+		LOGGER.warn(message);
+		return new AnalysisTimeoutException(message);
+	}
+
+	private long deadlineAfter(long startedAt, long timeoutMillis) {
+		return startedAt + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+	}
+
+	private long earlierDeadline(long first, long second) {
+		return first - second <= 0 ? first : second;
+	}
+
+	private long remainingNanos(long deadline) {
+		return deadline - System.nanoTime();
+	}
+
+	private long elapsedMillis(long startedAt) {
+		return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
 	}
 
 	ChessEvaluation extractEvaluation(String line) throws IOException {
@@ -427,6 +541,17 @@ public class StockfishService {
 		} catch (InterruptedException e) {
 			process.destroyForcibly();
 			Thread.currentThread().interrupt();
+		}
+	}
+
+	private void closeReader(BufferedReader reader) {
+		if (reader == null) {
+			return;
+		}
+		try {
+			reader.close();
+		} catch (IOException e) {
+			LOGGER.warn("Failed to close Stockfish output reader", e);
 		}
 	}
 

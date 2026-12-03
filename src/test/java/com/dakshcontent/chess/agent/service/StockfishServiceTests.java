@@ -1,6 +1,7 @@
 package com.dakshcontent.chess.agent.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -154,6 +155,104 @@ class StockfishServiceTests {
 		List<String> commands = Files.readAllLines(log);
 		assertTrue(commands.contains("go depth 1"));
 		assertEquals(0, commands.stream().filter(command -> command.startsWith("go searchmoves ")).count());
+	}
+
+	@Test
+	void overallDeadlineStopsActiveSearchAndIsDistinctFromPerSearchTimeout(@TempDir Path tempDir)
+			throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("overall-timeout.log");
+		Path pidFile = tempDir.resolve("engine.pid");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				printf '%s\\n' "$$" > '@PID@'
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""".replace("@PID@", pidFile.toString()), log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 10_000, 2_000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		long startedAt = System.nanoTime();
+
+		AnalysisTimeoutException exception = assertThrows(AnalysisTimeoutException.class,
+				() -> stockfish.analyzePositionsWithPlayedMoves(List.of(startFen), List.of()));
+
+		assertTrue(exception.getMessage().contains("overall timeout"));
+		assertTrue(Files.readAllLines(log).contains("go depth 1"));
+		long enginePid = Long.parseLong(Files.readString(pidFile).trim());
+		assertFalse(ProcessHandle.of(enginePid).map(ProcessHandle::isAlive).orElse(false),
+				"Stockfish process should be terminated during timeout cleanup");
+		assertTrue(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 5_000);
+	}
+
+	@Test
+	void overallDeadlineAlsoBoundsMatchedSearchAndStopsEngine(@TempDir Path tempDir) throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("overall-matched-timeout.log");
+		Path pidFile = tempDir.resolve("matched-engine.pid");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				printf '%s\\n' "$$" > '@PID@'
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
+				    'go searchmoves d2d4 depth 1') ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""".replace("@PID@", pidFile.toString()), log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 10_000, 2_000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "d2d4");
+
+		AnalysisTimeoutException exception = assertThrows(AnalysisTimeoutException.class,
+				() -> stockfish.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request)));
+
+		assertTrue(exception.getMessage().contains("overall timeout"));
+		List<String> commands = Files.readAllLines(log);
+		assertTrue(commands.contains("go depth 1"));
+		assertTrue(commands.contains("go searchmoves d2d4 depth 1"));
+		long enginePid = Long.parseLong(Files.readString(pidFile).trim());
+		assertFalse(ProcessHandle.of(enginePid).map(ProcessHandle::isAlive).orElse(false),
+				"Stockfish process should be terminated during matched-search timeout cleanup");
+	}
+
+	@Test
+	void perSearchTimeoutRemainsDifferentFromOverallAnalysisTimeout(@TempDir Path tempDir)
+			throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("per-search-timeout.log");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 500, 5_000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+		IllegalStateException exception = assertThrows(IllegalStateException.class,
+				() -> stockfish.analyzePositionsWithPlayedMoves(List.of(startFen), List.of()));
+
+		assertTrue(exception.getCause().getClass().getSimpleName().equals("StockfishTimeoutException"));
+		assertTrue(!exception.getMessage().contains("overall timeout"));
+		assertTrue(Files.readAllLines(log).contains("go depth 1"));
 	}
 
 	@Test

@@ -58,7 +58,8 @@ class ChessAnalysisServiceTests {
 		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
 			@Override
 			public AnalysisBatch analyzePositionsWithPlayedMoves(
-					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests,
+					long analysisStartedAt, long analysisDeadline) {
 				capturedRequests.addAll(playedMoveRequests);
 				List<PositionAnalysis> positionAnalyses = positions.stream()
 						.map(fen -> new PositionAnalysis(firstLegalMove(fen), ChessEvaluation.centipawns(100)))
@@ -100,7 +101,8 @@ class ChessAnalysisServiceTests {
 		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
 			@Override
 			public AnalysisBatch analyzePositionsWithPlayedMoves(
-					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests,
+					long analysisStartedAt, long analysisDeadline) {
 				List<PositionAnalysis> positionAnalyses = positions.stream()
 						.map(fen -> new PositionAnalysis(firstLegalMove(fen), ChessEvaluation.centipawns(0)))
 						.toList();
@@ -201,7 +203,8 @@ class ChessAnalysisServiceTests {
 		StockfishService illegalBestMoveService = new StockfishService("stockfish", 1, 1000) {
 			@Override
 			public AnalysisBatch analyzePositionsWithPlayedMoves(
-					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests,
+					long analysisStartedAt, long analysisDeadline) {
 				List<PositionAnalysis> positionAnalyses = positions.stream()
 						.map(fen -> new PositionAnalysis("a1a8", ChessEvaluation.centipawns(0)))
 						.toList();
@@ -224,7 +227,8 @@ class ChessAnalysisServiceTests {
 		return new StockfishService("stockfish", 1, 1000) {
 			@Override
 			public AnalysisBatch analyzePositionsWithPlayedMoves(
-					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests,
+					long analysisStartedAt, long analysisDeadline) {
 				analyzedPositions.addAll(positions);
 				Map<String, PositionAnalysis> byFen = positions.stream().collect(
 						java.util.stream.Collectors.toMap(

@@ -35,6 +35,10 @@ public class ChessAnalysisService {
 	}
 
 	public ChessAnalysisResponse analyze(String pgn) {
+		long analysisStartedAt = System.nanoTime();
+		long analysisDeadline = stockfishService.analysisDeadlineAfter(analysisStartedAt);
+		stockfishService.ensureAnalysisTimeRemaining(
+				analysisDeadline, analysisStartedAt, "starting chess analysis");
 		if (pgn == null || pgn.isBlank()) {
 			throw new IllegalArgumentException("PGN must not be empty");
 		}
@@ -55,12 +59,16 @@ public class ChessAnalysisService {
 
 		// 1. Parse PGN
 		MoveList moves = pgnService.parseMoves(pgn);
+		stockfishService.ensureAnalysisTimeRemaining(
+				analysisDeadline, analysisStartedAt, "parsing PGN moves");
 
 		// 2. Get positions BEFORE every move
 		List<String> positionsBefore = pgnService.getPositionsBeforeMoves(moves);
 
 		// 3. Get positions AFTER every move
 		List<String> positionsAfter = pgnService.getPositions(moves);
+		stockfishService.ensureAnalysisTimeRemaining(
+				analysisDeadline, analysisStartedAt, "preparing game positions");
 
 		// Search each exact position once so adjacent moves share identical evaluations.
 		List<String> uniquePositions = getUniquePositions(positionsBefore, positionsAfter);
@@ -70,7 +78,9 @@ public class ChessAnalysisService {
 					positionsBefore.get(index), moves.get(index).toString()));
 		}
 		StockfishService.AnalysisBatch analysisBatch = stockfishService.analyzePositionsWithPlayedMoves(
-				uniquePositions, playedMoveRequests);
+				uniquePositions, playedMoveRequests, analysisStartedAt, analysisDeadline);
+		stockfishService.ensureAnalysisTimeRemaining(
+				analysisDeadline, analysisStartedAt, "building the analysis response");
 		if (analysisBatch.positionAnalyses().size() != uniquePositions.size()) {
 			throw new IllegalStateException("Stockfish returned a different number of position analyses than requested");
 		}
@@ -146,6 +156,8 @@ public class ChessAnalysisService {
 		String event = pgnService.getHeader(pgn, "Event");
 		String site = pgnService.getHeader(pgn, "Site");
 
+		stockfishService.ensureAnalysisTimeRemaining(
+				analysisDeadline, analysisStartedAt, "completing chess analysis");
 		return new ChessAnalysisResponse(whitePlayer, blackPlayer, result, date, event, site, analyses,
 				importantMoments);
 	}
