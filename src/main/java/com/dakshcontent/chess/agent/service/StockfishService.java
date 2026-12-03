@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.github.bhlangonijr.chesslib.Board;
+
 @Service
 public class StockfishService {
 
@@ -43,6 +45,17 @@ public class StockfishService {
 			return List.of();
 		}
 
+		List<PositionAnalysis> terminalResults = new ArrayList<>(positions.size());
+		boolean allPositionsTerminal = true;
+		for (String fen : positions) {
+			PositionAnalysis terminalResult = analyzeTerminalPosition(fen);
+			terminalResults.add(terminalResult);
+			allPositionsTerminal &= terminalResult != null;
+		}
+		if (allPositionsTerminal) {
+			return List.copyOf(terminalResults);
+		}
+
 		Process process = null;
 		List<PositionAnalysis> results = new ArrayList<>(positions.size());
 
@@ -57,8 +70,11 @@ public class StockfishService {
 				startOutputReader(reader, output);
 				initialize(writer, output);
 
-				for (String fen : positions) {
-					results.add(analyzePosition(writer, output, fen));
+				for (int i = 0; i < positions.size(); i++) {
+					PositionAnalysis terminalResult = terminalResults.get(i);
+					results.add(terminalResult == null
+							? analyzePosition(writer, output, positions.get(i))
+							: terminalResult);
 				}
 
 				sendCommand(writer, "quit");
@@ -111,7 +127,7 @@ public class StockfishService {
 
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 		String bestMove = null;
-		Double evaluation = null;
+		ChessEvaluation evaluation = null;
 
 		while (bestMove == null) {
 			String line = readLine(output, deadline);
@@ -132,6 +148,28 @@ public class StockfishService {
 		}
 
 		return new PositionAnalysis(bestMove, evaluation);
+	}
+
+	private PositionAnalysis analyzeTerminalPosition(String fen) {
+		Board board = new Board();
+		board.loadFromFen(fen);
+		if (!board.legalMoves().isEmpty()) {
+			return null;
+		}
+
+		boolean whiteToMove = isWhiteToMove(fen);
+		if (board.isMated()) {
+			return new PositionAnalysis("(none)", ChessEvaluation.checkmate(!whiteToMove));
+		}
+		return new PositionAnalysis("(none)", ChessEvaluation.stalemate());
+	}
+
+	private boolean isWhiteToMove(String fen) {
+		String[] fields = fen.split("\\s+");
+		if (fields.length < 2 || (!"w".equals(fields[1]) && !"b".equals(fields[1]))) {
+			throw new IllegalArgumentException("Invalid FEN side-to-move field");
+		}
+		return "w".equals(fields[1]);
 	}
 
 	private void sendCommand(BufferedWriter writer, String command) throws IOException {
@@ -168,7 +206,7 @@ public class StockfishService {
 		return outputLine.line();
 	}
 
-	private Double extractEvaluation(String line) throws IOException {
+	ChessEvaluation extractEvaluation(String line) throws IOException {
 		String[] parts = line.split("\\s+");
 
 		for (int i = 0; i < parts.length - 2; i++) {
@@ -178,11 +216,14 @@ public class StockfishService {
 
 			try {
 				if ("cp".equals(parts[i + 1])) {
-					return Double.parseDouble(parts[i + 2]);
+					return ChessEvaluation.centipawns(Integer.parseInt(parts[i + 2]));
 				}
 				if ("mate".equals(parts[i + 1])) {
 					int mateIn = Integer.parseInt(parts[i + 2]);
-					return mateIn > 0 ? 100000.0 - mateIn : -100000.0 - mateIn;
+					if (mateIn == 0) {
+						throw new IOException("Stockfish returned a terminal mate score for a non-terminal position");
+					}
+					return ChessEvaluation.mate(mateIn);
 				}
 			} catch (NumberFormatException e) {
 				throw new IOException("Stockfish returned an invalid evaluation", e);
@@ -208,7 +249,7 @@ public class StockfishService {
 		}
 	}
 
-	public record PositionAnalysis(String bestMove, double evaluation) {
+	public record PositionAnalysis(String bestMove, ChessEvaluation evaluation) {
 	}
 
 	private record OutputLine(String line, IOException error, boolean endOfStream) {

@@ -1,6 +1,7 @@
 package com.dakshcontent.chess.agent.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,17 +29,73 @@ class ChessAnalysisServiceTests {
 			@Override
 			public List<PositionAnalysis> analyzePositions(List<String> positions) {
 				analyzedPositions.addAll(positions);
-				return List.of(new PositionAnalysis("e7e5", 100), new PositionAnalysis("e7e5", -100));
+				return List.of(new PositionAnalysis("e7e5", ChessEvaluation.centipawns(100)),
+						new PositionAnalysis("e7e5", ChessEvaluation.centipawns(-100)));
 			}
 		};
 
-		ChessAnalysisService service = new ChessAnalysisService(pgnService, stockfishService, "Bob");
+		ChessAnalysisService service = new ChessAnalysisService(
+				pgnService, stockfishService, new MoveEvaluationService(), "Bob");
 		ChessAnalysisResponse response = service.analyze(pgn);
 
 		assertEquals(2, analyzedPositions.size());
-		assertEquals(1.0, response.moves().getFirst().evaluationBefore(), 0.001);
-		assertEquals(1.0, response.moves().getFirst().evaluationAfter(), 0.001);
+		assertEquals(-1.0, response.moves().getFirst().evaluationBefore(), 0.001);
+		assertEquals(-1.0, response.moves().getFirst().evaluationAfter(), 0.001);
 		assertEquals(0.0, response.moves().getFirst().evaluationLoss(), 0.001);
+		assertNull(response.moves().getFirst().mateBefore());
+		assertEquals("ACTIVE", response.moves().getFirst().positionAfterStatus());
 		assertEquals(List.of(), response.importantMoments());
+	}
+
+	@Test
+	void mateTransitionAtReportedMoveDoesNotBecomeCentipawnLoss() {
+		PgnService pgnService = new PgnService();
+		String pgn = longKnightGame(43);
+		List<String> analyzedPositions = new ArrayList<>();
+		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
+			@Override
+			public List<PositionAnalysis> analyzePositions(List<String> positions) {
+				analyzedPositions.addAll(positions);
+				List<PositionAnalysis> result = new ArrayList<>();
+				for (int i = 0; i < positions.size(); i++) {
+					int centipawns = i == 42 ? 492 : 0;
+					ChessEvaluation evaluation = ChessEvaluation.centipawns(centipawns);
+					if (i == 85) {
+						evaluation = ChessEvaluation.mate(3);
+					}
+					result.add(new PositionAnalysis("g1f3", evaluation));
+				}
+				return result;
+			}
+		};
+
+		ChessAnalysisService service = new ChessAnalysisService(
+				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
+		ChessAnalysisResponse response = service.analyze(pgn);
+		var move43 = response.moves().get(42);
+
+		assertEquals(86, analyzedPositions.size());
+		assertEquals(4.92, move43.evaluationBefore(), 0.001);
+		assertNull(move43.evaluationAfter());
+		assertNull(move43.evaluationLoss());
+		assertEquals(-3, move43.mateAfter());
+		assertEquals("BLUNDER", move43.classification());
+	}
+
+	private String longKnightGame(int plyCount) {
+		String[] moves = {"Nf3", "Nf6", "Ng1", "Ng8"};
+		StringBuilder pgn = new StringBuilder("""
+				[White "Alice"]
+				[Black "Bob"]
+				[Result "*"]
+
+				""");
+		for (int ply = 0; ply < plyCount; ply++) {
+			if (ply % 2 == 0) {
+				pgn.append(ply / 2 + 1).append(". ");
+			}
+			pgn.append(moves[ply % moves.length]).append(' ');
+		}
+		return pgn.append('*').toString();
 	}
 }
