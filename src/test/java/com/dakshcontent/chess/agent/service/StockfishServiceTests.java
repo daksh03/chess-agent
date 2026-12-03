@@ -6,9 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class StockfishServiceTests {
 
@@ -77,5 +81,160 @@ class StockfishServiceTests {
 		assertEquals("(none)", analysis.bestMove());
 		assertEquals(ChessEvaluation.PositionStatus.STALEMATE, analysis.evaluation().status());
 		assertEquals(0, analysis.evaluation().centipawns());
+	}
+
+	@Test
+	void searchesPlayedMoveFromSameRootUsingSearchmovesAndOneEngineProcess(@TempDir Path tempDir)
+			throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("uci.log");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'id name FakeStockfish'; echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100 nodes 10'; echo 'bestmove e2e4' ;;
+				    'go depth 1 searchmoves e2e4') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove e2e4' ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+
+		StockfishService.AnalysisBatch batch =
+				stockfish.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request, request));
+
+		assertEquals("e2e4", batch.positionAnalyses().getFirst().bestMove());
+		assertEquals(100, batch.matchedMoveAnalyses().get(request).bestMoveScore().centipawns());
+		assertEquals(50, batch.matchedMoveAnalyses().get(request).playedMoveScore().centipawns());
+		assertEquals(StockfishService.MatchedStatus.AVAILABLE,
+				batch.matchedMoveAnalyses().get(request).status());
+		List<String> commands = Files.readAllLines(log);
+		assertTrue(commands.contains("go depth 1"));
+		assertTrue(commands.contains("go depth 1 searchmoves e2e4"));
+		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go depth 1 searchmoves e2e4"));
+		assertEquals(1, commands.stream().filter("uci"::equals).count());
+		assertEquals(1, commands.stream().filter("go depth 1 searchmoves e2e4"::equals).count());
+	}
+
+	@Test
+	void rejectsIllegalPlayedMoveBeforeStartingTheEngine() {
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest illegal =
+				new StockfishService.PlayedMoveRequest(startFen, "a1a8");
+
+		assertThrows(IllegalArgumentException.class,
+				() -> service.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(illegal)));
+	}
+
+	@Test
+	void treatsBoundedRestrictedScoresAsUnavailable(@TempDir Path tempDir) throws IOException {
+		assumePosixShell();
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
+				    'go depth 1 searchmoves e2e4')
+				      echo 'info depth 1 score cp 50 lowerbound'
+				      echo 'bestmove e2e4'
+				      ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", tempDir.resolve("bounds.log"));
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+
+		StockfishService.MatchedMoveAnalysis result = stockfish
+				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
+				.matchedMoveAnalyses().get(request);
+
+		assertEquals(StockfishService.MatchedStatus.UNAVAILABLE, result.status());
+		assertNull(result.playedMoveScore());
+		assertTrue(result.diagnostic().contains("no exact score"));
+	}
+
+	@Test
+	void restrictedSearchEngineFailureIsReportedAsUnavailable(@TempDir Path tempDir) throws IOException {
+		assumePosixShell();
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
+				    'go depth 1 searchmoves e2e4') exit 1 ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", tempDir.resolve("failure.log"));
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+
+		StockfishService.MatchedMoveAnalysis result = stockfish
+				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
+				.matchedMoveAnalyses().get(request);
+
+		assertEquals(StockfishService.MatchedStatus.UNAVAILABLE, result.status());
+		assertTrue(result.diagnostic().contains("Restricted search failed"));
+	}
+
+	@Test
+	void cancelsTimedOutRestrictedSearchAndReturnsUnavailableScore(@TempDir Path tempDir)
+			throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("timeout-uci.log");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
+				    'go depth 1 searchmoves e2e4') sleep 1 & ;;
+				    stop) echo 'bestmove e2e4' ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 500);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+
+		StockfishService.MatchedMoveAnalysis result = stockfish
+				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
+				.matchedMoveAnalyses().get(request);
+
+		assertEquals(StockfishService.MatchedStatus.UNAVAILABLE, result.status());
+		assertTrue(result.diagnostic().contains("timed out"));
+		assertTrue(Files.readAllLines(log).contains("stop"));
+	}
+
+	private Path createFakeEngine(Path directory, String script, Path log) throws IOException {
+		Path executable = directory.resolve("fake-stockfish.sh");
+		Files.writeString(executable, script.replace("@LOG@", log.toString()));
+		if (!executable.toFile().setExecutable(true)) {
+			throw new IOException("Could not make fake Stockfish executable");
+		}
+		return executable;
+	}
+
+	private void assumePosixShell() {
+		Assumptions.assumeTrue(!System.getProperty("os.name").toLowerCase().contains("win"));
 	}
 }

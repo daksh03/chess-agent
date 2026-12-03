@@ -7,11 +7,17 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +25,8 @@ import com.github.bhlangonijr.chesslib.Board;
 
 @Service
 public class StockfishService {
+
+	private static final Logger LOGGER = LoggerFactory.getLogger(StockfishService.class);
 
 	private final String stockfishPath;
 	private final int depth;
@@ -41,48 +49,126 @@ public class StockfishService {
 	}
 
 	public List<PositionAnalysis> analyzePositions(List<String> positions) {
+		return analyzePositionsWithPlayedMoves(positions, List.of()).positionAnalyses();
+	}
+
+	public AnalysisBatch analyzePositionsWithPlayedMoves(
+			List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
 		if (positions.isEmpty()) {
-			return List.of();
+			if (playedMoveRequests.isEmpty()) {
+				return new AnalysisBatch(List.of(), Map.of());
+			}
+			throw new IllegalArgumentException("Played-move searches require analyzed root positions");
 		}
 
 		List<PositionState> positionStates = new ArrayList<>(positions.size());
+		Map<String, PositionState> positionStateByFen = new LinkedHashMap<>();
 		boolean allPositionsTerminal = true;
 		for (String fen : positions) {
 			PositionState positionState = getPositionState(fen);
 			positionStates.add(positionState);
+			positionStateByFen.put(fen, positionState);
 			allPositionsTerminal &= positionState.terminalAnalysis() != null;
 		}
-		if (allPositionsTerminal) {
-			return positionStates.stream().map(PositionState::terminalAnalysis).toList();
+
+		Set<PlayedMoveRequest> uniqueRequests = new LinkedHashSet<>(playedMoveRequests);
+		validatePlayedMoveRequests(uniqueRequests, positionStateByFen);
+		if (allPositionsTerminal && uniqueRequests.isEmpty()) {
+			return new AnalysisBatch(positionStates.stream().map(PositionState::terminalAnalysis).toList(), Map.of());
 		}
 
 		Process process = null;
 		List<PositionAnalysis> results = new ArrayList<>(positions.size());
+		Map<String, PositionAnalysis> analysesByFen = new LinkedHashMap<>();
+		Map<PlayedMoveRequest, MatchedMoveAnalysis> matchedAnalyses = new LinkedHashMap<>();
 
 		try {
-			process = startStockfish();
+			if (!allPositionsTerminal || !uniqueRequests.isEmpty()) {
+				process = startStockfish();
+				try (BufferedWriter writer = new BufferedWriter(
+						new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+						BufferedReader reader = new BufferedReader(
+								new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+					BlockingQueue<OutputLine> output = new LinkedBlockingQueue<>();
+					startOutputReader(reader, output);
+					initialize(writer, output);
 
-			try (BufferedWriter writer = new BufferedWriter(
-					new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
-					BufferedReader reader = new BufferedReader(
-							new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-				BlockingQueue<OutputLine> output = new LinkedBlockingQueue<>();
-				startOutputReader(reader, output);
-				initialize(writer, output);
+					for (int i = 0; i < positions.size(); i++) {
+						PositionState positionState = positionStates.get(i);
+						PositionAnalysis analysis = positionState.terminalAnalysis() == null
+								? analyzePosition(writer, output, positions.get(i))
+								: positionState.terminalAnalysis();
+						PositionAnalysis withStatus = new PositionAnalysis(analysis.bestMove(),
+								analysis.evaluation().withPositionStatus(positionState.status()));
+						results.add(withStatus);
+						analysesByFen.put(positions.get(i), withStatus);
+					}
 
-				for (int i = 0; i < positions.size(); i++) {
-					PositionState positionState = positionStates.get(i);
-					PositionAnalysis analysis = positionState.terminalAnalysis() == null
-							? analyzePosition(writer, output, positions.get(i))
-							: positionState.terminalAnalysis();
-					results.add(new PositionAnalysis(analysis.bestMove(),
-							analysis.evaluation().withPositionStatus(positionState.status())));
+					boolean engineFailed = false;
+					String engineFailure = null;
+					long matchedSearchStartedAt = System.nanoTime();
+					int matchedSearchCount = 0;
+					for (PlayedMoveRequest request : uniqueRequests) {
+						PositionAnalysis rootAnalysis = analysesByFen.get(request.fen());
+						if (rootAnalysis == null || rootAnalysis.evaluation().isCheckmate()
+								|| rootAnalysis.evaluation().isStalemate()) {
+							matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
+									rootAnalysis == null ? null : rootAnalysis.evaluation(),
+									"Root position has no searchable move."));
+							continue;
+						}
+						if (engineFailed) {
+							matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
+									rootAnalysis.evaluation(),
+									"Skipped after a prior restricted-search failure: " + engineFailure));
+							continue;
+						}
+						try {
+							matchedSearchCount++;
+							SearchResult playedSearch = searchPosition(writer, output,
+									request.fen(), request.playedMove());
+							String diagnostic = playedSearch.diagnostic();
+							if (diagnostic == null && !request.playedMove().equals(playedSearch.bestMove())) {
+								diagnostic = "Restricted search did not return the requested move.";
+							}
+							if (diagnostic == null && playedSearch.evaluation() != null) {
+								MatchedStatus status = rootAnalysis.evaluation().isMate()
+										|| playedSearch.evaluation().isMate()
+												? MatchedStatus.MATE_COMPARISON
+												: MatchedStatus.AVAILABLE;
+								matchedAnalyses.put(request, new MatchedMoveAnalysis(rootAnalysis.evaluation(),
+										playedSearch.evaluation(), status, null));
+							} else {
+								matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
+										rootAnalysis.evaluation(), diagnostic == null
+												? "Restricted search returned no exact score."
+												: diagnostic));
+							}
+						} catch (IOException e) {
+							engineFailed = true;
+							engineFailure = e.getMessage();
+							matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
+									rootAnalysis.evaluation(), "Restricted search failed: " + engineFailure));
+						}
+					}
+					if (!engineFailed) {
+						sendCommand(writer, "quit");
+					}
+					if (matchedSearchCount > 0) {
+						long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
+								System.nanoTime() - matchedSearchStartedAt);
+						LOGGER.info("Stockfish completed {} matched root-move searches at depth {} in {} ms{}",
+								matchedSearchCount, depth, elapsedMillis,
+								engineFailed ? " before an engine failure" : "");
+					}
 				}
-
-				sendCommand(writer, "quit");
 			}
 
-			return List.copyOf(results);
+			for (PlayedMoveRequest request : uniqueRequests) {
+				matchedAnalyses.putIfAbsent(request, MatchedMoveAnalysis.unavailable(
+						null, "No matched search result was produced."));
+			}
+			return new AnalysisBatch(List.copyOf(results), Map.copyOf(matchedAnalyses));
 		} catch (IOException e) {
 			throw new IllegalStateException("Failed to communicate with Stockfish", e);
 		} catch (InterruptedException e) {
@@ -90,6 +176,22 @@ public class StockfishService {
 			throw new IllegalStateException("Interrupted while communicating with Stockfish", e);
 		} finally {
 			stopProcess(process);
+		}
+	}
+
+	private void validatePlayedMoveRequests(Set<PlayedMoveRequest> requests,
+			Map<String, PositionState> positionStateByFen) {
+		for (PlayedMoveRequest request : requests) {
+			PositionState positionState = positionStateByFen.get(request.fen());
+			if (positionState == null) {
+				throw new IllegalArgumentException("Played-move request references an unanalyzed root FEN");
+			}
+			Board board = new Board();
+			board.loadFromFen(request.fen());
+			if (board.legalMoves().stream().noneMatch(move -> move.toString().equals(request.playedMove()))) {
+				throw new IllegalArgumentException(
+						"Played move " + request.playedMove() + " is illegal in its root position");
+			}
 		}
 	}
 
@@ -124,41 +226,71 @@ public class StockfishService {
 
 	private PositionAnalysis analyzePosition(BufferedWriter writer, BlockingQueue<OutputLine> output, String fen)
 			throws IOException, InterruptedException {
+		SearchResult result = searchPosition(writer, output, fen, null);
+		if (result.evaluation() == null) {
+			throw new IOException("Stockfish did not return an exact evaluation at depth " + depth);
+		}
+		return new PositionAnalysis(result.bestMove(), result.evaluation());
+	}
+
+	private SearchResult searchPosition(BufferedWriter writer, BlockingQueue<OutputLine> output,
+			String fen, String searchMove) throws IOException, InterruptedException {
 		sendCommand(writer, "position fen " + fen);
-		sendCommand(writer, "go depth " + depth);
+		sendCommand(writer, searchMove == null
+				? "go depth " + depth
+				: "go depth " + depth + " searchmoves " + searchMove);
 
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 		String bestMove = null;
 		ChessEvaluation evaluation = null;
 		int evaluationDepth = -1;
 
-		while (bestMove == null) {
-			String line = readLine(output, deadline);
+		try {
+			while (bestMove == null) {
+				String line = readLine(output, deadline);
 
-			if (line.startsWith("info") && line.contains("score")) {
-				SearchInfo searchInfo = extractSearchInfo(line);
-				int reportedDepth = searchInfo.depth();
-				if (reportedDepth >= depth && reportedDepth >= evaluationDepth) {
-					ChessEvaluation reportedEvaluation = searchInfo.evaluation();
-					if (reportedEvaluation != null) {
-						evaluation = reportedEvaluation;
-						evaluationDepth = reportedDepth;
+				if (line.startsWith("info") && line.contains("score")) {
+					SearchInfo searchInfo = extractSearchInfo(line);
+					int reportedDepth = searchInfo.depth();
+					if (reportedDepth >= depth && reportedDepth >= evaluationDepth) {
+						ChessEvaluation reportedEvaluation = searchInfo.evaluation();
+						if (reportedEvaluation != null) {
+							evaluation = reportedEvaluation;
+							evaluationDepth = reportedDepth;
+						}
 					}
+				} else if (line.startsWith("bestmove")) {
+					String[] parts = line.split("\\s+");
+					if (parts.length < 2) {
+						throw new IOException("Stockfish returned an invalid best move");
+					}
+					bestMove = parts[1];
 				}
-			} else if (line.startsWith("bestmove")) {
-				String[] parts = line.split("\\s+");
-				if (parts.length < 2) {
-					throw new IOException("Stockfish returned an invalid best move");
-				}
-				bestMove = parts[1];
+			}
+		} catch (StockfishTimeoutException e) {
+			if (searchMove == null) {
+				throw e;
+			}
+			cancelSearchAndDrain(writer, output);
+			return new SearchResult(null, null,
+					"Restricted search timed out at depth " + depth + " and was cancelled.");
+		}
+
+		String diagnostic = evaluation == null
+				? "Stockfish returned no exact score at depth " + depth + "."
+				: null;
+		return new SearchResult(bestMove, evaluation, diagnostic);
+	}
+
+	private void cancelSearchAndDrain(BufferedWriter writer, BlockingQueue<OutputLine> output)
+			throws IOException, InterruptedException {
+		sendCommand(writer, "stop");
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs, 2_000));
+		while (true) {
+			if (readLine(output, deadline).startsWith("bestmove")) {
+				return;
 			}
 		}
-
-		if (evaluation == null) {
-			throw new IOException("Stockfish did not return an exact evaluation at depth " + depth);
-		}
-
-		return new PositionAnalysis(bestMove, evaluation);
 	}
 
 	PositionState getPositionState(String fen) {
@@ -210,7 +342,7 @@ public class StockfishService {
 				: null;
 
 		if (outputLine == null) {
-			throw new IOException("Timed out waiting for Stockfish response");
+			throw new StockfishTimeoutException("Timed out waiting for Stockfish response");
 		}
 		if (outputLine.error() != null) {
 			throw outputLine.error();
@@ -288,6 +420,35 @@ public class StockfishService {
 	public record PositionAnalysis(String bestMove, ChessEvaluation evaluation) {
 	}
 
+	public record PlayedMoveRequest(String fen, String playedMove) {
+		public PlayedMoveRequest {
+			if (fen == null || fen.isBlank() || playedMove == null || playedMove.isBlank()) {
+				throw new IllegalArgumentException("Played-move request requires a FEN and UCI move");
+			}
+		}
+	}
+
+	public record MatchedMoveAnalysis(ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore,
+			MatchedStatus status, String diagnostic) {
+		private static MatchedMoveAnalysis unavailable(ChessEvaluation bestMoveScore, String diagnostic) {
+			return new MatchedMoveAnalysis(bestMoveScore, null, MatchedStatus.UNAVAILABLE, diagnostic);
+		}
+	}
+
+	public record AnalysisBatch(List<PositionAnalysis> positionAnalyses,
+			Map<PlayedMoveRequest, MatchedMoveAnalysis> matchedMoveAnalyses) {
+		public AnalysisBatch {
+			positionAnalyses = List.copyOf(positionAnalyses);
+			matchedMoveAnalyses = Map.copyOf(matchedMoveAnalyses);
+		}
+	}
+
+	public enum MatchedStatus {
+		AVAILABLE,
+		MATE_COMPARISON,
+		UNAVAILABLE
+	}
+
 	record SearchInfo(int depth, ChessEvaluation evaluation) {
 	}
 
@@ -295,5 +456,14 @@ public class StockfishService {
 	}
 
 	private record OutputLine(String line, IOException error, boolean endOfStream) {
+	}
+
+	private record SearchResult(String bestMove, ChessEvaluation evaluation, String diagnostic) {
+	}
+
+	private static final class StockfishTimeoutException extends IOException {
+		private StockfishTimeoutException(String message) {
+			super(message);
+		}
 	}
 }

@@ -60,6 +60,20 @@ class MoveEvaluationServiceTests {
 	}
 
 	@Test
+	void calculatesMatchedMoveLossFromTheMovingPlayersPerspective() {
+		assertEquals(1.5, service.calculateMatchedMoveLoss(
+				ChessEvaluation.centipawns(200), ChessEvaluation.centipawns(50), true), 0.001);
+		assertEquals(1.5, service.calculateMatchedMoveLoss(
+				ChessEvaluation.centipawns(-200), ChessEvaluation.centipawns(-50), false), 0.001);
+		assertEquals(-0.5, service.calculateMatchedMoveLoss(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(50), true), 0.001);
+		assertEquals(0.0, service.calculateMatchedMoveLoss(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(-5), true), 0.001);
+		assertNull(service.calculateMatchedMoveLoss(
+				ChessEvaluation.mate(3), ChessEvaluation.centipawns(50), true));
+	}
+
+	@Test
 	void classifiesPositionImprovementsAsGoodForBothColors() {
 		assertEquals("GOOD", classify(ChessEvaluation.centipawns(0),
 				ChessEvaluation.centipawns(100), true));
@@ -143,6 +157,41 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(222), false)); // 30 Black, throws away win
 		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(83),
 				ChessEvaluation.centipawns(458), false)); // 40 Black, falls into lost position
+	}
+
+	@Test
+	void classifiesMatchedMoveLossWithExistingContextualPolicy() {
+		assertEquals("INACCURACY", classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(-30), true));
+		assertEquals("INACCURACY", classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(30), false));
+		assertEquals("BLUNDER", classifyMatched(
+				ChessEvaluation.centipawns(200), ChessEvaluation.centipawns(-200), true));
+		assertEquals("BLUNDER", classifyMatched(
+				ChessEvaluation.centipawns(-200), ChessEvaluation.centipawns(200), false));
+		assertEquals("MISTAKE", classifyMatched(
+				ChessEvaluation.centipawns(-300), ChessEvaluation.centipawns(-600), true));
+		assertEquals("BLUNDER", classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(-250), true));
+		assertEquals("UNAVAILABLE", service.classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(0),
+				ChessEvaluation.centipawns(0), null, true, null, "e2e4", "d2d4"));
+	}
+
+	@Test
+	void handlesMatchedMateScoresSeparatelyFromCentipawnThresholds() {
+		assertEquals("MISSED_MATE", service.classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(0),
+				ChessEvaluation.mate(3), ChessEvaluation.centipawns(100),
+				true, null, "e2e4", "d2d4"));
+		assertEquals("MISTAKE", service.classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(0),
+				ChessEvaluation.mate(3), ChessEvaluation.mate(5),
+				true, null, "e2e4", "d2d4"));
+		assertEquals("FORCED_MATE", service.classifyMatched(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(0),
+				ChessEvaluation.centipawns(0), ChessEvaluation.mate(3),
+				true, null, "e2e4", "d2d4"));
 	}
 
 	@Test
@@ -251,6 +300,33 @@ class MoveEvaluationServiceTests {
 	}
 
 	@Test
+	void importantMomentPolicyUsesMatchedLossAndKeepsMateMomentsAndChronologicalOrder() {
+		MoveAnalysis belowConfiguredThreshold = moveWithMatchedLoss(25, "MISTAKE", 3.0, 0.5, "w");
+		MoveAnalysis reportedPly29 = moveWithMatchedLoss(29, "MISTAKE", 0.2, 2.46, "w");
+		MoveAnalysis nullLossMate = moveWithMatchedLoss(30, "FORCED_MATE", null, null, "b");
+		List<MoveAnalysis> moments = service.selectImportantMoments(List.of(
+				nullLossMate,
+				reportedPly29,
+				belowConfiguredThreshold,
+				reportedPly29));
+
+		assertEquals(List.of(29, 30), moments.stream().map(MoveAnalysis::plyNumber).toList());
+		assertSame(reportedPly29, moments.getFirst());
+		assertSame(nullLossMate, moments.get(1));
+	}
+
+	@Test
+	void importantMomentInaccuracyThresholdIsConfigurable() {
+		MoveEvaluationService customThresholds = new MoveEvaluationService(
+				0.2, 0.4, 1.2, 2.2, -2.5, 1.8, 0.6);
+		List<MoveAnalysis> moments = customThresholds.selectImportantMoments(List.of(
+				moveWithMatchedLoss(8, "INACCURACY", 0.6, 0.39, "w"),
+				moveWithMatchedLoss(9, "INACCURACY", 0.1, 0.40, "b")));
+
+		assertEquals(List.of(9), moments.stream().map(MoveAnalysis::plyNumber).toList());
+	}
+
+	@Test
 	void importantMomentsAreChronologicalAndDeduplicatedByPly() {
 		MoveAnalysis ply29 = move(29, "MISTAKE", 2.46, "w");
 		List<MoveAnalysis> input = List.of(
@@ -275,6 +351,22 @@ class MoveEvaluationServiceTests {
 		ChessEvaluation after = ChessEvaluation.centipawns(whiteMoved ? -lossCentipawns : lossCentipawns);
 		Double loss = service.calculateEvaluationLoss(before, after, whiteMoved);
 		return service.classify(before, after, whiteMoved, loss, "a2a3", "b2b3");
+	}
+
+	private String classifyMatched(ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore,
+			boolean whiteMoved) {
+		Double loss = service.calculateMatchedMoveLoss(bestMoveScore, playedMoveScore, whiteMoved);
+		return service.classifyMatched(ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(0),
+				bestMoveScore, playedMoveScore, whiteMoved, loss, "a2a3", "b2b3");
+	}
+
+	private MoveAnalysis moveWithMatchedLoss(
+			int plyNumber, String classification, Double graphLoss, Double matchedLoss, String sideToMove) {
+		String fen = "8/8/8/8/8/8/8/8 " + sideToMove + " - - 0 1";
+		return new MoveAnalysis(plyNumber, "a2a3", "b2b3", fen, fen,
+				0.0, 0.0, graphLoss, classification, null, null, "ACTIVE", "ACTIVE",
+				plyNumber, 1, "w".equals(sideToMove) ? "WHITE" : "BLACK",
+				0.0, null, 0.0, null, matchedLoss, "AVAILABLE", null);
 	}
 
 	private MoveAnalysis move(int number, String classification, Double loss, String sideToMove) {

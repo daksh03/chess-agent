@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
@@ -26,14 +28,8 @@ class ChessAnalysisServiceTests {
 				1... e5 *
 				""";
 		List<String> analyzedPositions = new ArrayList<>();
-		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
-			@Override
-			public List<PositionAnalysis> analyzePositions(List<String> positions) {
-				analyzedPositions.addAll(positions);
-				return positions.stream().map(fen -> new PositionAnalysis(firstLegalMove(fen),
-						ChessEvaluation.centipawns("b".equals(fen.split("\\s+")[1]) ? 100 : -100))).toList();
-			}
-		};
+		StockfishService stockfishService = mockStockfish(analyzedPositions,
+				fen -> ChessEvaluation.centipawns("b".equals(fen.split("\\s+")[1]) ? 100 : -100));
 
 		ChessAnalysisService service = new ChessAnalysisService(
 				pgnService, stockfishService, new MoveEvaluationService(), "Bob");
@@ -49,22 +45,94 @@ class ChessAnalysisServiceTests {
 	}
 
 	@Test
+	void reportsMatchedMoveScoresWithoutChangingGraphEvaluationMeaning() {
+		PgnService pgnService = new PgnService();
+		String pgn = """
+				[White "Alice"]
+				[Black "Bob"]
+				[Result "*"]
+
+				1. e4 *
+				""";
+		List<StockfishService.PlayedMoveRequest> capturedRequests = new ArrayList<>();
+		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
+			@Override
+			public AnalysisBatch analyzePositionsWithPlayedMoves(
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+				capturedRequests.addAll(playedMoveRequests);
+				List<PositionAnalysis> positionAnalyses = positions.stream()
+						.map(fen -> new PositionAnalysis(firstLegalMove(fen), ChessEvaluation.centipawns(100)))
+						.toList();
+				Map<PlayedMoveRequest, MatchedMoveAnalysis> matched = Map.of(
+						playedMoveRequests.getFirst(), new MatchedMoveAnalysis(
+								ChessEvaluation.centipawns(100), ChessEvaluation.centipawns(-400),
+								MatchedStatus.AVAILABLE, null));
+				return new AnalysisBatch(positionAnalyses, matched);
+			}
+		};
+
+		ChessAnalysisService service = new ChessAnalysisService(
+				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
+		ChessAnalysisResponse response = service.analyze(pgn);
+		var move = response.moves().getFirst();
+
+		assertEquals("e2e4", capturedRequests.getFirst().playedMove());
+		assertEquals(move.fenBefore(), capturedRequests.getFirst().fen());
+		assertEquals(1.0, move.evaluationBefore(), 0.001);
+		assertEquals(-1.0, move.evaluationAfter(), 0.001);
+		assertEquals(2.0, move.evaluationLoss(), 0.001);
+		assertEquals(1.0, move.bestMoveScore(), 0.001);
+		assertEquals(-4.0, move.playedMoveScore(), 0.001);
+		assertEquals(5.0, move.matchedMoveLoss(), 0.001);
+		assertEquals("BLUNDER", move.classification());
+	}
+
+	@Test
+	void missingMatchedSearchIsExplicitAndNeverClassifiedAsGood() {
+		PgnService pgnService = new PgnService();
+		String pgn = """
+				[White "Alice"]
+				[Black "Bob"]
+				[Result "*"]
+
+				1. e4 *
+				""";
+		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
+			@Override
+			public AnalysisBatch analyzePositionsWithPlayedMoves(
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+				List<PositionAnalysis> positionAnalyses = positions.stream()
+						.map(fen -> new PositionAnalysis(firstLegalMove(fen), ChessEvaluation.centipawns(0)))
+						.toList();
+				Map<PlayedMoveRequest, MatchedMoveAnalysis> matched = Map.of(
+						playedMoveRequests.getFirst(), new MatchedMoveAnalysis(
+								ChessEvaluation.centipawns(0), null, MatchedStatus.UNAVAILABLE,
+								"No exact restricted score."));
+				return new AnalysisBatch(positionAnalyses, matched);
+			}
+		};
+		ChessAnalysisService service = new ChessAnalysisService(
+				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
+
+		var move = service.analyze(pgn).moves().getFirst();
+
+		assertNull(move.matchedMoveLoss());
+		assertEquals("UNAVAILABLE", move.matchedEvaluationStatus());
+		assertEquals("No exact restricted score.", move.matchedEvaluationDiagnostic());
+		assertEquals("UNAVAILABLE", move.classification());
+	}
+
+	@Test
 	void mateTransitionAtReportedMoveDoesNotBecomeCentipawnLoss() {
 		PgnService pgnService = new PgnService();
 		String pgn = longKnightGame(43);
 		List<String> positionsBefore = pgnService.getPositionsBeforeMoves(pgnService.parseMoves(pgn));
 		List<String> positionsAfter = pgnService.getPositions(pgnService.parseMoves(pgn));
 		List<String> analyzedPositions = new ArrayList<>();
-		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
-			@Override
-			public List<PositionAnalysis> analyzePositions(List<String> positions) {
-				analyzedPositions.addAll(positions);
-				return positions.stream().map(fen -> new PositionAnalysis(firstLegalMove(fen),
-						fen.equals(positionsBefore.get(42)) ? ChessEvaluation.centipawns(492)
-								: fen.equals(positionsAfter.get(42)) ? ChessEvaluation.mate(3)
-										: ChessEvaluation.centipawns(0))).toList();
-			}
-		};
+		StockfishService stockfishService = mockStockfish(analyzedPositions, fen ->
+				fen.equals(positionsBefore.get(42)) ? ChessEvaluation.centipawns(492)
+						: fen.equals(positionsAfter.get(42)) ? ChessEvaluation.mate(3)
+								: ChessEvaluation.centipawns(0));
 
 		ChessAnalysisService service = new ChessAnalysisService(
 				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
@@ -83,20 +151,14 @@ class ChessAnalysisServiceTests {
 	void consecutivePositionEvaluationsAreIdenticalAcrossAdjacentMoves() {
 		PgnService pgnService = new PgnService();
 		String pgn = longKnightGame(46);
-		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
-			@Override
-			public List<PositionAnalysis> analyzePositions(List<String> positions) {
-				return positions.stream().map(fen -> {
+		StockfishService stockfishService = mockStockfish(new ArrayList<>(), fen -> {
 					String[] fields = fen.split("\\s+");
 					int whiteCentipawns = Math.floorMod(fen.hashCode(), 601) - 300;
 					int sideToMoveCentipawns = "w".equals(fields[1])
 							? whiteCentipawns
 							: -whiteCentipawns;
-					return new PositionAnalysis(firstLegalMove(fen),
-							ChessEvaluation.centipawns(sideToMoveCentipawns));
-				}).toList();
-			}
-		};
+					return ChessEvaluation.centipawns(sideToMoveCentipawns);
+				});
 
 		ChessAnalysisService service = new ChessAnalysisService(
 				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
@@ -126,14 +188,7 @@ class ChessAnalysisServiceTests {
 		PgnService pgnService = new PgnService();
 		String pgn = longKnightGame(2);
 		List<String> analyzedPositions = new ArrayList<>();
-		StockfishService stockfishService = new StockfishService("stockfish", 1, 1000) {
-			@Override
-			public List<PositionAnalysis> analyzePositions(List<String> positions) {
-				analyzedPositions.addAll(positions);
-				return positions.stream().map(fen -> new PositionAnalysis(firstLegalMove(fen),
-						ChessEvaluation.centipawns(0))).toList();
-			}
-		};
+		StockfishService stockfishService = mockStockfish(analyzedPositions, fen -> ChessEvaluation.centipawns(0));
 		ChessAnalysisService service = new ChessAnalysisService(
 				pgnService, stockfishService, new MoveEvaluationService(), "Alice");
 
@@ -145,9 +200,12 @@ class ChessAnalysisServiceTests {
 
 		StockfishService illegalBestMoveService = new StockfishService("stockfish", 1, 1000) {
 			@Override
-			public List<PositionAnalysis> analyzePositions(List<String> positions) {
-				return positions.stream().map(fen -> new PositionAnalysis("a1a8",
-						ChessEvaluation.centipawns(0))).toList();
+			public AnalysisBatch analyzePositionsWithPlayedMoves(
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+				List<PositionAnalysis> positionAnalyses = positions.stream()
+						.map(fen -> new PositionAnalysis("a1a8", ChessEvaluation.centipawns(0)))
+						.toList();
+				return new AnalysisBatch(positionAnalyses, Map.of());
 			}
 		};
 		ChessAnalysisService invalidService = new ChessAnalysisService(
@@ -159,6 +217,29 @@ class ChessAnalysisServiceTests {
 		Board board = new Board();
 		board.loadFromFen(fen);
 		return board.legalMoves().getFirst().toString();
+	}
+
+	private StockfishService mockStockfish(
+			List<String> analyzedPositions, Function<String, ChessEvaluation> evaluator) {
+		return new StockfishService("stockfish", 1, 1000) {
+			@Override
+			public AnalysisBatch analyzePositionsWithPlayedMoves(
+					List<String> positions, List<PlayedMoveRequest> playedMoveRequests) {
+				analyzedPositions.addAll(positions);
+				Map<String, PositionAnalysis> byFen = positions.stream().collect(
+						java.util.stream.Collectors.toMap(
+								fen -> fen,
+								fen -> new PositionAnalysis(firstLegalMove(fen), evaluator.apply(fen))));
+				List<PositionAnalysis> positionAnalyses = positions.stream().map(byFen::get).toList();
+				Map<PlayedMoveRequest, MatchedMoveAnalysis> matched = playedMoveRequests.stream().collect(
+						java.util.stream.Collectors.toMap(
+								request -> request,
+								request -> new MatchedMoveAnalysis(
+										evaluator.apply(request.fen()), evaluator.apply(request.fen()),
+										MatchedStatus.AVAILABLE, null)));
+				return new AnalysisBatch(positionAnalyses, matched);
+			}
+		};
 	}
 
 	private String longKnightGame(int plyCount) {

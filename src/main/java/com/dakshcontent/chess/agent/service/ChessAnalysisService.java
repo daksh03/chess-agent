@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -62,8 +63,25 @@ public class ChessAnalysisService {
 		List<String> positionsAfter = pgnService.getPositions(moves);
 
 		// Search each exact position once so adjacent moves share identical evaluations.
-		Map<String, StockfishService.PositionAnalysis> analysesByFen = analyzeUniquePositions(
-				positionsBefore, positionsAfter);
+		List<String> uniquePositions = getUniquePositions(positionsBefore, positionsAfter);
+		List<StockfishService.PlayedMoveRequest> playedMoveRequests = new ArrayList<>(moves.size());
+		for (int index = 0; index < moves.size(); index++) {
+			playedMoveRequests.add(new StockfishService.PlayedMoveRequest(
+					positionsBefore.get(index), moves.get(index).toString()));
+		}
+		StockfishService.AnalysisBatch analysisBatch = stockfishService.analyzePositionsWithPlayedMoves(
+				uniquePositions, playedMoveRequests);
+		if (analysisBatch.positionAnalyses().size() != uniquePositions.size()) {
+			throw new IllegalStateException("Stockfish returned a different number of position analyses than requested");
+		}
+		Map<String, StockfishService.PositionAnalysis> analysesByFen = new LinkedHashMap<>();
+		for (int index = 0; index < uniquePositions.size(); index++) {
+			StockfishService.PositionAnalysis positionAnalysis = analysisBatch.positionAnalyses().get(index);
+			if (positionAnalysis == null) {
+				throw new IllegalStateException("Stockfish returned an empty analysis for a requested position");
+			}
+			analysesByFen.put(uniquePositions.get(index), positionAnalysis);
+		}
 		validateMovePositions(moves, positionsBefore, positionsAfter, analysesByFen);
 
 		List<MoveAnalysis> analyses = new ArrayList<>();
@@ -86,16 +104,36 @@ public class ChessAnalysisService {
 					analysesByFen.get(fenAfter).evaluation(), fenAfter);
 			boolean whiteMoved = isWhiteToMove(fenBefore);
 
-			Double lossPawns = moveEvaluationService.calculateEvaluationLoss(
+			Double graphEvaluationLoss = moveEvaluationService.calculateEvaluationLoss(
 					beforeEvaluation, afterEvaluation, whiteMoved);
-			String classification = moveEvaluationService.classify(
-					beforeEvaluation, afterEvaluation, whiteMoved, lossPawns, playedMove, bestMove);
+			StockfishService.PlayedMoveRequest request =
+					new StockfishService.PlayedMoveRequest(fenBefore, playedMove);
+			StockfishService.MatchedMoveAnalysis matchedAnalysis = Objects.requireNonNull(
+					analysisBatch.matchedMoveAnalyses().get(request),
+					"Stockfish did not return a matched analysis result for ply " + (i + 1));
+			ChessEvaluation bestMoveScore = matchedAnalysis.bestMoveScore() == null
+					? null
+					: moveEvaluationService.normalizeForWhite(matchedAnalysis.bestMoveScore(), fenBefore);
+			ChessEvaluation playedMoveScore = matchedAnalysis.playedMoveScore() == null
+					? null
+					: moveEvaluationService.normalizeForWhite(matchedAnalysis.playedMoveScore(), fenBefore);
+			Double matchedMoveLoss = moveEvaluationService.calculateMatchedMoveLoss(
+					bestMoveScore, playedMoveScore, whiteMoved);
+			String classification = moveEvaluationService.classifyMatched(
+					beforeEvaluation, afterEvaluation, bestMoveScore, playedMoveScore,
+					whiteMoved, matchedMoveLoss, playedMove, bestMove);
 
 			int plyNumber = i + 1;
 			analyses.add(new MoveAnalysis(plyNumber, playedMove, bestMove, fenBefore, fenAfter,
-					beforeEvaluation.evaluationInPawns(), afterEvaluation.evaluationInPawns(), lossPawns,
+					beforeEvaluation.evaluationInPawns(), afterEvaluation.evaluationInPawns(), graphEvaluationLoss,
 					classification, beforeEvaluation.mate(), afterEvaluation.mate(),
-					beforeEvaluation.status().name(), afterEvaluation.status().name()));
+					beforeEvaluation.status().name(), afterEvaluation.status().name(),
+					plyNumber, fullMoveNumber(fenBefore), whiteMoved ? "WHITE" : "BLACK",
+					bestMoveScore == null ? null : bestMoveScore.evaluationInPawns(),
+					bestMoveScore == null ? null : bestMoveScore.mate(),
+					playedMoveScore == null ? null : playedMoveScore.evaluationInPawns(),
+					playedMoveScore == null ? null : playedMoveScore.mate(),
+					matchedMoveLoss, matchedAnalysis.status().name(), matchedAnalysis.diagnostic()));
 		}
 
 		List<MoveAnalysis> importantMoments = moveEvaluationService.selectImportantMoments(analyses);
@@ -112,23 +150,18 @@ public class ChessAnalysisService {
 				importantMoments);
 	}
 
-	private Map<String, StockfishService.PositionAnalysis> analyzeUniquePositions(
-			List<String> positionsBefore, List<String> positionsAfter) {
+	private List<String> getUniquePositions(List<String> positionsBefore, List<String> positionsAfter) {
 		Set<String> uniquePositionSet = new LinkedHashSet<>(positionsBefore);
 		uniquePositionSet.addAll(positionsAfter);
-		List<String> uniquePositions = new ArrayList<>(uniquePositionSet);
-		List<StockfishService.PositionAnalysis> results = stockfishService.analyzePositions(uniquePositions);
-		if (results.size() != uniquePositions.size()) {
-			throw new IllegalStateException("Stockfish returned a different number of position analyses than requested");
+		return new ArrayList<>(uniquePositionSet);
+	}
+
+	private int fullMoveNumber(String fen) {
+		String[] fields = fen.split("\\s+");
+		if (fields.length < 6) {
+			throw new IllegalArgumentException("Invalid FEN full-move number");
 		}
-		Map<String, StockfishService.PositionAnalysis> analysesByFen = new LinkedHashMap<>();
-		for (int index = 0; index < uniquePositions.size(); index++) {
-			if (results.get(index) == null) {
-				throw new IllegalStateException("Stockfish returned an empty analysis for a requested position");
-			}
-			analysesByFen.put(uniquePositions.get(index), results.get(index));
-		}
-		return analysesByFen;
+		return Integer.parseInt(fields[5]);
 	}
 
 	private void validateMovePositions(MoveList moves, List<String> positionsBefore, List<String> positionsAfter,

@@ -21,6 +21,7 @@ public class MoveEvaluationService {
 	private static final double DEFAULT_ALREADY_LOST_THRESHOLD = -2.0;
 	private static final double DEFAULT_BLUNDER_STARTING_ADVANTAGE = 1.5;
 	private static final double DEFAULT_RETAINED_WINNING_ADVANTAGE = 0.5;
+	private static final double MATCHED_SCORE_TOLERANCE = 0.10;
 	private static final double TACTICAL_SWING_THRESHOLD = 2.0;
 	private static final double IMPORTANT_TURNING_POINT_ADVANTAGE = 1.5;
 	private static final double BRILLIANT_MAX_LOSS = 0.05;
@@ -93,32 +94,28 @@ public class MoveEvaluationService {
 		return loss / 100.0;
 	}
 
+	public Double calculateMatchedMoveLoss(
+			ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore, boolean whiteMoved) {
+		if (bestMoveScore == null || playedMoveScore == null
+				|| bestMoveScore.centipawns() == null || playedMoveScore.centipawns() == null) {
+			return null;
+		}
+
+		int moverPerspectiveBest = whiteMoved
+				? bestMoveScore.centipawns()
+				: -bestMoveScore.centipawns();
+		int moverPerspectivePlayed = whiteMoved
+				? playedMoveScore.centipawns()
+				: -playedMoveScore.centipawns();
+		double loss = (moverPerspectiveBest - moverPerspectivePlayed) / 100.0;
+		return Math.abs(loss) <= MATCHED_SCORE_TOLERANCE ? 0.0 : loss;
+	}
+
 	public String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved,
 			Double evaluationLoss, String playedMove, String bestMove) {
-		if (after.isCheckmate()) {
-			return "CHECKMATE";
-		}
-
-		if (after.isMate()) {
-			boolean mateWinnerIsMover = after.mateWinnerIsWhite() == whiteMoved;
-			if (mateWinnerIsMover) {
-				if (before.isMate() && before.mateWinnerIsWhite() == whiteMoved
-						&& Math.abs(after.mate()) > Math.abs(before.mate())) {
-					return "MISTAKE";
-				}
-				return "FORCED_MATE";
-			}
-			if (!before.isMate()) {
-				return "MISSED_MATE_ESCAPE";
-			}
-			if (before.mateWinnerIsWhite() == whiteMoved) {
-				return "BLUNDER";
-			}
-			return "FORCED_MATE";
-		}
-
-		if (before.isMate()) {
-			return before.mateWinnerIsWhite() == whiteMoved ? "BLUNDER" : "GOOD";
+		String mateClassification = classifyPositionMate(before, after, whiteMoved);
+		if (mateClassification != null) {
+			return mateClassification;
 		}
 
 		if (evaluationLoss == null || before.centipawns() == null || after.centipawns() == null) {
@@ -147,6 +144,99 @@ public class MoveEvaluationService {
 		return "MISTAKE";
 	}
 
+	public String classifyMatched(ChessEvaluation beforePosition, ChessEvaluation afterPosition,
+			ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore, boolean whiteMoved,
+			Double matchedMoveLoss, String playedMove, String bestMove) {
+		if (afterPosition.isCheckmate()) {
+			return "CHECKMATE";
+		}
+		if (afterPosition.isMate()) {
+			return classifyPositionMate(beforePosition, afterPosition, whiteMoved);
+		}
+		if (bestMoveScore != null && playedMoveScore != null
+				&& (bestMoveScore.isMate() || playedMoveScore.isMate())) {
+			return classifyMatchedMate(bestMoveScore, playedMoveScore, whiteMoved);
+		}
+		if (bestMoveScore == null || playedMoveScore == null) {
+			return "UNAVAILABLE";
+		}
+		if (matchedMoveLoss == null
+				|| bestMoveScore.centipawns() == null || playedMoveScore.centipawns() == null) {
+			return "UNAVAILABLE";
+		}
+
+		double bestForMover = (whiteMoved
+				? bestMoveScore.centipawns()
+				: -bestMoveScore.centipawns()) / 100.0;
+		double playedForMover = (whiteMoved
+				? playedMoveScore.centipawns()
+				: -playedMoveScore.centipawns()) / 100.0;
+		if (!afterPosition.isStalemate()
+				&& isBrilliantMove(matchedMoveLoss, playedMove, bestMove, bestForMover, playedForMover)) {
+			return "BRILLIANT";
+		}
+		if (matchedMoveLoss < inaccuracyThreshold) {
+			return "GOOD";
+		}
+		if (matchedMoveLoss < mistakeThreshold) {
+			return "INACCURACY";
+		}
+		if (matchedMoveLoss < blunderThreshold) {
+			return "MISTAKE";
+		}
+		return isGameChangingBlunder(bestForMover, playedForMover) ? "BLUNDER" : "MISTAKE";
+	}
+
+	private String classifyPositionMate(
+			ChessEvaluation before, ChessEvaluation after, boolean whiteMoved) {
+		if (after.isCheckmate()) {
+			return "CHECKMATE";
+		}
+		if (after.isMate()) {
+			boolean mateWinnerIsMover = after.mateWinnerIsWhite() == whiteMoved;
+			if (mateWinnerIsMover) {
+				if (before.isMate() && before.mateWinnerIsWhite() == whiteMoved
+						&& Math.abs(after.mate()) > Math.abs(before.mate())) {
+					return "MISTAKE";
+				}
+				return "FORCED_MATE";
+			}
+			if (!before.isMate()) {
+				return "MISSED_MATE_ESCAPE";
+			}
+			if (before.mateWinnerIsWhite() == whiteMoved) {
+				return "BLUNDER";
+			}
+			return "FORCED_MATE";
+		}
+		if (before.isMate()) {
+			return before.mateWinnerIsWhite() == whiteMoved ? "BLUNDER" : "GOOD";
+		}
+		return null;
+	}
+
+	private String classifyMatchedMate(
+			ChessEvaluation bestMoveScore, ChessEvaluation playedMoveScore, boolean whiteMoved) {
+		if (bestMoveScore.isMate() && playedMoveScore.isMate()) {
+			boolean bestWinsForMover = bestMoveScore.mateWinnerIsWhite() == whiteMoved;
+			boolean playedWinsForMover = playedMoveScore.mateWinnerIsWhite() == whiteMoved;
+			if (bestWinsForMover && !playedWinsForMover) {
+				return "BLUNDER";
+			}
+			if (!playedWinsForMover) {
+				return "MISSED_MATE_ESCAPE";
+			}
+			if (bestWinsForMover && Math.abs(playedMoveScore.mate()) > Math.abs(bestMoveScore.mate())) {
+				return "MISTAKE";
+			}
+			return "FORCED_MATE";
+		}
+		if (bestMoveScore.isMate()) {
+			return bestMoveScore.mateWinnerIsWhite() == whiteMoved ? "MISSED_MATE" : "GOOD";
+		}
+		return playedMoveScore.mateWinnerIsWhite() == whiteMoved ? "FORCED_MATE" : "MISSED_MATE_ESCAPE";
+	}
+
 	public List<MoveAnalysis> selectImportantMoments(List<MoveAnalysis> analyses) {
 		Map<MoveKey, MoveAnalysis> fullAnalysisByMove = new LinkedHashMap<>();
 		for (MoveAnalysis move : analyses) {
@@ -162,16 +252,25 @@ public class MoveEvaluationService {
 	private boolean isImportantMoment(MoveAnalysis move) {
 		if ("CHECKMATE".equals(move.classification()) || "FORCED_MATE".equals(move.classification())
 				|| "MISSED_MATE_ESCAPE".equals(move.classification())
+				|| "MISSED_MATE".equals(move.classification())
 				|| "BRILLIANT".equals(move.classification())
 				|| "BLUNDER".equals(move.classification())) {
 			return true;
 		}
 		if ("MISTAKE".equals(move.classification())) {
-			return move.evaluationLoss() == null || move.evaluationLoss() >= mistakeThreshold;
+			Double loss = momentEvaluationLoss(move);
+			return loss == null || loss >= mistakeThreshold;
 		}
 		return "INACCURACY".equals(move.classification())
-				&& move.evaluationLoss() != null
-				&& move.evaluationLoss() >= importantInaccuracyThreshold;
+				&& momentEvaluationLoss(move) != null
+				&& momentEvaluationLoss(move) >= importantInaccuracyThreshold;
+	}
+
+	private Double momentEvaluationLoss(MoveAnalysis move) {
+		return ("AVAILABLE".equals(move.matchedEvaluationStatus())
+				|| "MATE_COMPARISON".equals(move.matchedEvaluationStatus()))
+				? move.matchedMoveLoss()
+				: move.evaluationLoss();
 	}
 
 	private boolean isTacticalTurningPoint(MoveAnalysis move) {
