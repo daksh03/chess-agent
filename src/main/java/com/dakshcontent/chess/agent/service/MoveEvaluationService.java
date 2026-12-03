@@ -14,12 +14,9 @@ public class MoveEvaluationService {
 	private static final double INACCURACY_THRESHOLD = 0.30;
 	private static final double IMPORTANT_INACCURACY_THRESHOLD = 0.50;
 	private static final double MISTAKE_THRESHOLD = 1.0;
-	private static final double SEVERE_LOSS_THRESHOLD = 2.0;
-	private static final double BLUNDER_STARTING_ADVANTAGE = 1.5;
-	private static final double BLUNDER_ENDING_ADVANTAGE = -1.5;
-	private static final double BLUNDER_ENDING_LOSS = -2.0;
-	private static final double LOSING_POSITION_THRESHOLD = -2.0;
+	private static final double BLUNDER_THRESHOLD = 2.0;
 	private static final double TACTICAL_SWING_THRESHOLD = 2.0;
+	private static final double IMPORTANT_TURNING_POINT_ADVANTAGE = 1.5;
 	private static final double BRILLIANT_MAX_LOSS = 0.05;
 	private static final double BRILLIANT_GAIN = 1.5;
 	private static final double BRILLIANT_LOSING_POSITION_GAIN = 2.0;
@@ -81,22 +78,13 @@ public class MoveEvaluationService {
 		if (evaluationLoss < INACCURACY_THRESHOLD) {
 			return "GOOD";
 		}
-		if (beforeForMover <= LOSING_POSITION_THRESHOLD
-				&& afterForMover <= LOSING_POSITION_THRESHOLD) {
-			return evaluationLoss >= SEVERE_LOSS_THRESHOLD ? "MISTAKE" : "GOOD";
-		}
-		if (beforeForMover >= BLUNDER_STARTING_ADVANTAGE
-				&& afterForMover <= BLUNDER_ENDING_ADVANTAGE) {
-			return "BLUNDER";
-		}
-		if (beforeForMover > BLUNDER_ENDING_ADVANTAGE
-				&& afterForMover <= BLUNDER_ENDING_LOSS) {
-			return "BLUNDER";
-		}
 		if (evaluationLoss < MISTAKE_THRESHOLD) {
 			return "INACCURACY";
 		}
-		return "MISTAKE";
+		if (evaluationLoss < BLUNDER_THRESHOLD) {
+			return "MISTAKE";
+		}
+		return "BLUNDER";
 	}
 
 	public List<MoveAnalysis> selectImportantMoments(List<MoveAnalysis> analyses) {
@@ -131,8 +119,10 @@ public class MoveEvaluationService {
 		}
 		double before = move.evaluationBefore();
 		double after = move.evaluationAfter();
-		return ((before >= BLUNDER_STARTING_ADVANTAGE && after <= BLUNDER_ENDING_ADVANTAGE)
-				|| (before <= BLUNDER_ENDING_ADVANTAGE && after >= BLUNDER_STARTING_ADVANTAGE))
+		return ((before >= IMPORTANT_TURNING_POINT_ADVANTAGE
+				&& after <= -IMPORTANT_TURNING_POINT_ADVANTAGE)
+				|| (before <= -IMPORTANT_TURNING_POINT_ADVANTAGE
+						&& after >= IMPORTANT_TURNING_POINT_ADVANTAGE))
 				&& Math.abs(after - before) >= TACTICAL_SWING_THRESHOLD;
 	}
 

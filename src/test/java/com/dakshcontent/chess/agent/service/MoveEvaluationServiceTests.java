@@ -29,6 +29,14 @@ class MoveEvaluationServiceTests {
 	}
 
 	@Test
+	void equalWhiteAdvantageFromEitherSideToMoveNormalizesToTheSameScore() {
+		ChessEvaluation whiteToMove = service.normalizeForWhite(ChessEvaluation.centipawns(125), fen("w"));
+		ChessEvaluation blackToMove = service.normalizeForWhite(ChessEvaluation.centipawns(-125), fen("b"));
+
+		assertEquals(whiteToMove.centipawns(), blackToMove.centipawns());
+	}
+
+	@Test
 	void flipsBlackToMoveMateScoreToWhitePerspective() {
 		ChessEvaluation evaluation = service.normalizeForWhite(ChessEvaluation.mate(3), fen("b"));
 
@@ -65,10 +73,20 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(50), true));
 		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-100),
 				ChessEvaluation.centipawns(20), false));
-		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(250),
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(250),
 				ChessEvaluation.centipawns(0), true));
-		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-250),
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-250),
 				ChessEvaluation.centipawns(0), false));
+	}
+
+	@Test
+	void appliesLossThresholdsConsistentlyForWhiteAndBlackWithoutRounding() {
+		assertEquals("GOOD", classifyWithLoss(true, 29));
+		assertEquals("INACCURACY", classifyWithLoss(true, 30));
+		assertEquals("INACCURACY", classifyWithLoss(false, 99));
+		assertEquals("MISTAKE", classifyWithLoss(false, 100));
+		assertEquals("MISTAKE", classifyWithLoss(true, 199));
+		assertEquals("BLUNDER", classifyWithLoss(false, 200));
 	}
 
 	@Test
@@ -125,7 +143,8 @@ class MoveEvaluationServiceTests {
 	@Test
 	void selectsBothPlayersMomentsWithoutDroppingDistinctMovesOrDuplicates() {
 		MoveAnalysis move20 = move(20, "BLUNDER", 3.0, "b");
-		MoveAnalysis turningPoint = new MoveAnalysis(28, "Qh7+", "Qh7+", "fen w", "fen b",
+		MoveAnalysis turningPoint = new MoveAnalysis(28, "Qh7+", "Qh7+",
+				"4k3/8/8/8/8/8/8/4K3 w - - 0 14", "4k3/8/8/8/8/8/8/4K3 b - - 1 14",
 				-2.0, 2.0, -4.0, "GOOD", null, null, "ACTIVE", "CHECK");
 		List<MoveAnalysis> fullAnalysis = List.of(
 				move(19, "MISTAKE", 1.2, "w"),
@@ -155,6 +174,13 @@ class MoveEvaluationServiceTests {
 	}
 
 	private String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved) {
+		Double loss = service.calculateEvaluationLoss(before, after, whiteMoved);
+		return service.classify(before, after, whiteMoved, loss, "a2a3", "b2b3");
+	}
+
+	private String classifyWithLoss(boolean whiteMoved, int lossCentipawns) {
+		ChessEvaluation before = ChessEvaluation.centipawns(0);
+		ChessEvaluation after = ChessEvaluation.centipawns(whiteMoved ? -lossCentipawns : lossCentipawns);
 		Double loss = service.calculateEvaluationLoss(before, after, whiteMoved);
 		return service.classify(before, after, whiteMoved, loss, "a2a3", "b2b3");
 	}
