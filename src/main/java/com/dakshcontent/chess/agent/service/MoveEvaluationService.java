@@ -1,9 +1,12 @@
 package com.dakshcontent.chess.agent.service;
 
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.dakshcontent.chess.agent.dto.response.MoveAnalysis;
@@ -11,18 +14,69 @@ import com.dakshcontent.chess.agent.dto.response.MoveAnalysis;
 @Service
 public class MoveEvaluationService {
 
-	private static final double INACCURACY_THRESHOLD = 0.30;
-	private static final double IMPORTANT_INACCURACY_THRESHOLD = 0.50;
-	private static final double MISTAKE_THRESHOLD = 1.0;
-	private static final double BLUNDER_THRESHOLD = 2.0;
-	private static final double ALREADY_LOST_THRESHOLD = -2.0;
-	private static final double BLUNDER_STARTING_ADVANTAGE = 1.5;
-	private static final double BLUNDER_ENDING_ADVANTAGE = -1.5;
+	private static final double DEFAULT_INACCURACY_THRESHOLD = 0.30;
+	private static final double DEFAULT_IMPORTANT_INACCURACY_THRESHOLD = 0.50;
+	private static final double DEFAULT_MISTAKE_THRESHOLD = 1.0;
+	private static final double DEFAULT_BLUNDER_THRESHOLD = 2.0;
+	private static final double DEFAULT_ALREADY_LOST_THRESHOLD = -2.0;
+	private static final double DEFAULT_BLUNDER_STARTING_ADVANTAGE = 1.5;
+	private static final double DEFAULT_RETAINED_WINNING_ADVANTAGE = 0.5;
 	private static final double TACTICAL_SWING_THRESHOLD = 2.0;
 	private static final double IMPORTANT_TURNING_POINT_ADVANTAGE = 1.5;
 	private static final double BRILLIANT_MAX_LOSS = 0.05;
 	private static final double BRILLIANT_GAIN = 1.5;
 	private static final double BRILLIANT_LOSING_POSITION_GAIN = 2.0;
+
+	private final double inaccuracyThreshold;
+	private final double importantInaccuracyThreshold;
+	private final double mistakeThreshold;
+	private final double blunderThreshold;
+	private final double alreadyLostThreshold;
+	private final double blunderStartingAdvantage;
+	private final double retainedWinningAdvantage;
+
+	public MoveEvaluationService() {
+		this(DEFAULT_INACCURACY_THRESHOLD, DEFAULT_IMPORTANT_INACCURACY_THRESHOLD,
+				DEFAULT_MISTAKE_THRESHOLD, DEFAULT_BLUNDER_THRESHOLD, DEFAULT_ALREADY_LOST_THRESHOLD,
+				DEFAULT_BLUNDER_STARTING_ADVANTAGE, DEFAULT_RETAINED_WINNING_ADVANTAGE);
+	}
+
+	@Autowired
+	public MoveEvaluationService(
+			@Value("${chess.classification.inaccuracy-threshold:0.30}") double inaccuracyThreshold,
+			@Value("${chess.classification.important-inaccuracy-threshold:0.50}") double importantInaccuracyThreshold,
+			@Value("${chess.classification.mistake-threshold:1.0}") double mistakeThreshold,
+			@Value("${chess.classification.blunder-threshold:2.0}") double blunderThreshold,
+			@Value("${chess.classification.already-lost-threshold:-2.0}") double alreadyLostThreshold,
+			@Value("${chess.classification.winning-position-threshold:1.5}") double blunderStartingAdvantage,
+			@Value("${chess.classification.retained-winning-advantage:0.5}") double retainedWinningAdvantage) {
+		if (!Double.isFinite(inaccuracyThreshold) || !Double.isFinite(importantInaccuracyThreshold)
+				|| !Double.isFinite(mistakeThreshold) || !Double.isFinite(blunderThreshold)
+				|| !Double.isFinite(alreadyLostThreshold) || !Double.isFinite(blunderStartingAdvantage)
+				|| !Double.isFinite(retainedWinningAdvantage)) {
+			throw new IllegalArgumentException("Classification thresholds must be finite numbers");
+		}
+		if (inaccuracyThreshold < 0 || mistakeThreshold <= inaccuracyThreshold
+				|| blunderThreshold <= mistakeThreshold) {
+			throw new IllegalArgumentException("Classification loss thresholds must be non-negative and increasing");
+		}
+		if (importantInaccuracyThreshold < inaccuracyThreshold
+				|| importantInaccuracyThreshold >= mistakeThreshold) {
+			throw new IllegalArgumentException(
+					"Important-inaccuracy threshold must be at least the inaccuracy threshold and below mistake");
+		}
+		if (alreadyLostThreshold >= 0 || blunderStartingAdvantage <= 0
+				|| retainedWinningAdvantage < 0 || retainedWinningAdvantage >= blunderStartingAdvantage) {
+			throw new IllegalArgumentException("Classification position thresholds are inconsistent");
+		}
+		this.inaccuracyThreshold = inaccuracyThreshold;
+		this.importantInaccuracyThreshold = importantInaccuracyThreshold;
+		this.mistakeThreshold = mistakeThreshold;
+		this.blunderThreshold = blunderThreshold;
+		this.alreadyLostThreshold = alreadyLostThreshold;
+		this.blunderStartingAdvantage = blunderStartingAdvantage;
+		this.retainedWinningAdvantage = retainedWinningAdvantage;
+	}
 
 	public ChessEvaluation normalizeForWhite(ChessEvaluation evaluation, String fen) {
 		return evaluation.fromSideToWhitePerspective(isWhiteToMove(fen));
@@ -78,13 +132,13 @@ public class MoveEvaluationService {
 			return "BRILLIANT";
 		}
 
-		if (evaluationLoss < INACCURACY_THRESHOLD) {
+		if (evaluationLoss < inaccuracyThreshold) {
 			return "GOOD";
 		}
-		if (evaluationLoss < MISTAKE_THRESHOLD) {
+		if (evaluationLoss < mistakeThreshold) {
 			return "INACCURACY";
 		}
-		if (evaluationLoss < BLUNDER_THRESHOLD) {
+		if (evaluationLoss < blunderThreshold) {
 			return "MISTAKE";
 		}
 		if (isGameChangingBlunder(beforeForMover, afterForMover)) {
@@ -96,10 +150,11 @@ public class MoveEvaluationService {
 	public List<MoveAnalysis> selectImportantMoments(List<MoveAnalysis> analyses) {
 		Map<MoveKey, MoveAnalysis> fullAnalysisByMove = new LinkedHashMap<>();
 		for (MoveAnalysis move : analyses) {
-			fullAnalysisByMove.putIfAbsent(new MoveKey(move.moveNumber(), move.playedMove()), move);
+			fullAnalysisByMove.putIfAbsent(new MoveKey(move.plyNumber(), move.playedMove()), move);
 		}
 
 		return fullAnalysisByMove.values().stream()
+				.sorted(Comparator.comparingInt(MoveAnalysis::plyNumber))
 				.filter(move -> isImportantMoment(move) || isTacticalTurningPoint(move))
 				.toList();
 	}
@@ -112,11 +167,11 @@ public class MoveEvaluationService {
 			return true;
 		}
 		if ("MISTAKE".equals(move.classification())) {
-			return move.evaluationLoss() == null || move.evaluationLoss() >= MISTAKE_THRESHOLD;
+			return move.evaluationLoss() == null || move.evaluationLoss() >= mistakeThreshold;
 		}
 		return "INACCURACY".equals(move.classification())
 				&& move.evaluationLoss() != null
-				&& move.evaluationLoss() >= IMPORTANT_INACCURACY_THRESHOLD;
+				&& move.evaluationLoss() >= importantInaccuracyThreshold;
 	}
 
 	private boolean isTacticalTurningPoint(MoveAnalysis move) {
@@ -134,15 +189,15 @@ public class MoveEvaluationService {
 	}
 
 	private boolean isGameChangingBlunder(double beforeForMover, double afterForMover) {
-		if (beforeForMover <= ALREADY_LOST_THRESHOLD) {
+		if (beforeForMover <= alreadyLostThreshold) {
 			return false;
 		}
-		return (beforeForMover >= BLUNDER_STARTING_ADVANTAGE
-				&& afterForMover <= BLUNDER_ENDING_ADVANTAGE)
-				|| (afterForMover <= ALREADY_LOST_THRESHOLD);
+		return (beforeForMover >= blunderStartingAdvantage
+				&& afterForMover <= retainedWinningAdvantage)
+				|| (afterForMover <= alreadyLostThreshold);
 	}
 
-	private record MoveKey(int moveNumber, String playedMove) {
+	private record MoveKey(int plyNumber, String playedMove) {
 	}
 
 	private boolean isBrilliantMove(double loss, String playedMove, String bestMove,

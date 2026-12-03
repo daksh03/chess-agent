@@ -73,9 +73,9 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(50), true));
 		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-100),
 				ChessEvaluation.centipawns(20), false));
-		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(250),
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(250),
 				ChessEvaluation.centipawns(0), true));
-		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-250),
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-250),
 				ChessEvaluation.centipawns(0), false));
 	}
 
@@ -117,7 +117,7 @@ class MoveEvaluationServiceTests {
 	void appliesContextualBlunderRuleSymmetricallyToReportedLargeLossExamples() {
 		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(185),
 				ChessEvaluation.centipawns(-407), true));
-		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-407),
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-407),
 				ChessEvaluation.centipawns(111), false));
 		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(95),
 				ChessEvaluation.centipawns(-270), true));
@@ -125,6 +125,36 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(218), false));
 		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(83),
 				ChessEvaluation.centipawns(442), false));
+	}
+
+	@Test
+	void regressionExamplesUseMoverPerspectiveAndGameContext() {
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(185),
+				ChessEvaluation.centipawns(-407), true)); // 19 White, 5.92 loss
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-407),
+				ChessEvaluation.centipawns(95), false)); // 20 Black, 5.02 loss
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(95),
+				ChessEvaluation.centipawns(-255), true)); // 21 White, 3.50 loss
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-243),
+				ChessEvaluation.centipawns(-693), true)); // 27 White, already lost
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-693),
+				ChessEvaluation.centipawns(-244), false)); // 28 Black, still winning
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-490),
+				ChessEvaluation.centipawns(222), false)); // 30 Black, throws away win
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(83),
+				ChessEvaluation.centipawns(458), false)); // 40 Black, falls into lost position
+	}
+
+	@Test
+	void usesConfigurableThresholdsAndRejectsAnUnorderedPolicy() {
+		MoveEvaluationService customThresholds = new MoveEvaluationService(
+				0.2, 0.4, 1.2, 2.2, -2.5, 1.8, 0.6);
+		assertEquals("INACCURACY", customThresholds.classify(
+				ChessEvaluation.centipawns(0), ChessEvaluation.centipawns(-25), true, 0.25, "a2a3", "b2b3"));
+		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+				() -> new MoveEvaluationService(0.5, 0.4, 1.0, 2.0, -2.0, 1.5, 0.5));
+		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+				() -> new MoveEvaluationService(Double.NaN, 0.5, 1.0, 2.0, -2.0, 1.5, 0.5));
 	}
 
 	@Test
@@ -218,6 +248,21 @@ class MoveEvaluationServiceTests {
 				moments.stream().map(MoveAnalysis::plyNumber).toList());
 		assertEquals("MISTAKE", moments.get(3).classification());
 		assertEquals(2.46, moments.get(3).evaluationLoss());
+	}
+
+	@Test
+	void importantMomentsAreChronologicalAndDeduplicatedByPly() {
+		MoveAnalysis ply29 = move(29, "MISTAKE", 2.46, "w");
+		List<MoveAnalysis> input = List.of(
+				move(30, "BLUNDER", 7.12, "b"),
+				ply29,
+				move(26, "BLUNDER", 2.53, "b"),
+				ply29);
+
+		List<MoveAnalysis> moments = service.selectImportantMoments(input);
+
+		assertEquals(List.of(26, 29, 30), moments.stream().map(MoveAnalysis::plyNumber).toList());
+		assertSame(ply29, moments.get(1));
 	}
 
 	private String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved) {
