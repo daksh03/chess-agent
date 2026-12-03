@@ -114,6 +114,20 @@ class MoveEvaluationServiceTests {
 	}
 
 	@Test
+	void appliesContextualBlunderRuleSymmetricallyToReportedLargeLossExamples() {
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(185),
+				ChessEvaluation.centipawns(-407), true));
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-407),
+				ChessEvaluation.centipawns(111), false));
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(95),
+				ChessEvaluation.centipawns(-270), true));
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-490),
+				ChessEvaluation.centipawns(218), false));
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(83),
+				ChessEvaluation.centipawns(442), false));
+	}
+
+	@Test
 	void doesNotCalculateCentipawnLossAcrossMateTransition() {
 		assertNull(service.calculateEvaluationLoss(
 				ChessEvaluation.centipawns(492), ChessEvaluation.mate(-3), true));
@@ -187,6 +201,23 @@ class MoveEvaluationServiceTests {
 					.orElseThrow();
 			assertSame(correspondingMove, moment);
 		}
+	}
+
+	@Test
+	void includesReportedPly29MistakeBetweenAdjacentBlunders() {
+		List<MoveAnalysis> analyzedMoves = List.of(
+				move(26, "BLUNDER", 2.53, "b"),
+				move(27, "BLUNDER", 4.50, "w"),
+				move(28, "BLUNDER", 4.49, "b"),
+				move(29, "MISTAKE", 2.46, "w"),
+				move(30, "BLUNDER", 7.12, "b"));
+
+		List<MoveAnalysis> moments = service.selectImportantMoments(analyzedMoves);
+
+		assertEquals(List.of(26, 27, 28, 29, 30),
+				moments.stream().map(MoveAnalysis::plyNumber).toList());
+		assertEquals("MISTAKE", moments.get(3).classification());
+		assertEquals(2.46, moments.get(3).evaluationLoss());
 	}
 
 	private String classify(ChessEvaluation before, ChessEvaluation after, boolean whiteMoved) {
