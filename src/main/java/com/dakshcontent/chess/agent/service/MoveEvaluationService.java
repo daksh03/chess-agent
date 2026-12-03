@@ -15,6 +15,9 @@ public class MoveEvaluationService {
 	private static final double IMPORTANT_INACCURACY_THRESHOLD = 0.50;
 	private static final double MISTAKE_THRESHOLD = 1.0;
 	private static final double BLUNDER_THRESHOLD = 2.0;
+	private static final double ALREADY_LOST_THRESHOLD = -2.0;
+	private static final double BLUNDER_STARTING_ADVANTAGE = 1.5;
+	private static final double BLUNDER_ENDING_ADVANTAGE = -1.5;
 	private static final double TACTICAL_SWING_THRESHOLD = 2.0;
 	private static final double IMPORTANT_TURNING_POINT_ADVANTAGE = 1.5;
 	private static final double BRILLIANT_MAX_LOSS = 0.05;
@@ -84,7 +87,10 @@ public class MoveEvaluationService {
 		if (evaluationLoss < BLUNDER_THRESHOLD) {
 			return "MISTAKE";
 		}
-		return "BLUNDER";
+		if (isGameChangingBlunder(beforeForMover, afterForMover)) {
+			return "BLUNDER";
+		}
+		return "MISTAKE";
 	}
 
 	public List<MoveAnalysis> selectImportantMoments(List<MoveAnalysis> analyses) {
@@ -117,6 +123,7 @@ public class MoveEvaluationService {
 		if (move.evaluationBefore() == null || move.evaluationAfter() == null) {
 			return false;
 		}
+
 		double before = move.evaluationBefore();
 		double after = move.evaluationAfter();
 		return ((before >= IMPORTANT_TURNING_POINT_ADVANTAGE
@@ -124,6 +131,15 @@ public class MoveEvaluationService {
 				|| (before <= -IMPORTANT_TURNING_POINT_ADVANTAGE
 						&& after >= IMPORTANT_TURNING_POINT_ADVANTAGE))
 				&& Math.abs(after - before) >= TACTICAL_SWING_THRESHOLD;
+	}
+
+	private boolean isGameChangingBlunder(double beforeForMover, double afterForMover) {
+		if (beforeForMover <= ALREADY_LOST_THRESHOLD) {
+			return false;
+		}
+		return (beforeForMover >= BLUNDER_STARTING_ADVANTAGE
+				&& afterForMover <= BLUNDER_ENDING_ADVANTAGE)
+				|| (afterForMover <= ALREADY_LOST_THRESHOLD);
 	}
 
 	private record MoveKey(int moveNumber, String playedMove) {

@@ -31,6 +31,23 @@ class StockfishServiceTests {
 	}
 
 	@Test
+	void ignoresBoundedStockfishScoresInsteadOfTreatingThemAsExact() throws IOException {
+		StockfishService.SearchInfo lowerBound = service.extractSearchInfo(
+				"info depth 18 score cp 700 lowerbound nodes 100");
+		StockfishService.SearchInfo upperBound = service.extractSearchInfo(
+				"info depth 18 score cp -700 upperbound nodes 100");
+		StockfishService.SearchInfo exact = service.extractSearchInfo(
+				"info depth 18 score cp 175 nodes 100");
+
+		assertEquals(18, lowerBound.depth());
+		assertNull(lowerBound.evaluation());
+		assertEquals(18, upperBound.depth());
+		assertNull(upperBound.evaluation());
+		assertEquals(18, exact.depth());
+		assertEquals(175, exact.evaluation().centipawns());
+	}
+
+	@Test
 	void identifiesCheckmateWithoutStartingStockfish() {
 		String checkmateFen = "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1";
 

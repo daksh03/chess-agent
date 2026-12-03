@@ -130,12 +130,21 @@ public class StockfishService {
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 		String bestMove = null;
 		ChessEvaluation evaluation = null;
+		int evaluationDepth = -1;
 
 		while (bestMove == null) {
 			String line = readLine(output, deadline);
 
 			if (line.startsWith("info") && line.contains("score")) {
-				evaluation = extractEvaluation(line);
+				SearchInfo searchInfo = extractSearchInfo(line);
+				int reportedDepth = searchInfo.depth();
+				if (reportedDepth >= depth && reportedDepth >= evaluationDepth) {
+					ChessEvaluation reportedEvaluation = searchInfo.evaluation();
+					if (reportedEvaluation != null) {
+						evaluation = reportedEvaluation;
+						evaluationDepth = reportedDepth;
+					}
+				}
 			} else if (line.startsWith("bestmove")) {
 				String[] parts = line.split("\\s+");
 				if (parts.length < 2) {
@@ -146,7 +155,7 @@ public class StockfishService {
 		}
 
 		if (evaluation == null) {
-			throw new IOException("Stockfish did not return an evaluation");
+			throw new IOException("Stockfish did not return an exact evaluation at depth " + depth);
 		}
 
 		return new PositionAnalysis(bestMove, evaluation);
@@ -240,6 +249,26 @@ public class StockfishService {
 		return null;
 	}
 
+	SearchInfo extractSearchInfo(String line) throws IOException {
+		String[] parts = line.split("\\s+");
+		int reportedDepth = -1;
+		for (int index = 0; index < parts.length - 1; index++) {
+			if ("depth".equals(parts[index])) {
+				try {
+					reportedDepth = Integer.parseInt(parts[index + 1]);
+				} catch (NumberFormatException e) {
+					return new SearchInfo(-1, null);
+				}
+			}
+		}
+		for (String part : parts) {
+			if ("lowerbound".equals(part) || "upperbound".equals(part)) {
+				return new SearchInfo(reportedDepth, null);
+			}
+		}
+		return new SearchInfo(reportedDepth, extractEvaluation(line));
+	}
+
 	private void stopProcess(Process process) {
 		if (process == null || !process.isAlive()) {
 			return;
@@ -257,6 +286,9 @@ public class StockfishService {
 	}
 
 	public record PositionAnalysis(String bestMove, ChessEvaluation evaluation) {
+	}
+
+	record SearchInfo(int depth, ChessEvaluation evaluation) {
 	}
 
 	record PositionState(ChessEvaluation.PositionStatus status, PositionAnalysis terminalAnalysis) {

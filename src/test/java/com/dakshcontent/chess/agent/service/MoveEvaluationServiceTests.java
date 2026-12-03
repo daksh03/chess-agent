@@ -73,9 +73,9 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(50), true));
 		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-100),
 				ChessEvaluation.centipawns(20), false));
-		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(250),
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(250),
 				ChessEvaluation.centipawns(0), true));
-		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-250),
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-250),
 				ChessEvaluation.centipawns(0), false));
 	}
 
@@ -95,6 +95,22 @@ class MoveEvaluationServiceTests {
 				ChessEvaluation.centipawns(-200), true));
 		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-200),
 				ChessEvaluation.centipawns(200), false));
+	}
+
+	@Test
+	void labelsLargeLossAsMistakeUnlessItChangesTheMoverToALosingPosition() {
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(1000),
+				ChessEvaluation.centipawns(700), true));
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-1000),
+				ChessEvaluation.centipawns(-700), false));
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(-500),
+				ChessEvaluation.centipawns(-800), true));
+		assertEquals("MISTAKE", classify(ChessEvaluation.centipawns(500),
+				ChessEvaluation.centipawns(800), false));
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(1000),
+				ChessEvaluation.centipawns(-250), true));
+		assertEquals("BLUNDER", classify(ChessEvaluation.centipawns(-1000),
+				ChessEvaluation.centipawns(250), false));
 	}
 
 	@Test
