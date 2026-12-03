@@ -183,10 +183,6 @@ public class MoveEvaluationService {
 		if (matchedMoveLoss < 0) {
 			return "INCONCLUSIVE";
 		}
-		if (matchedMoveLoss <= matchedScoreTolerance) {
-			return "GOOD";
-		}
-
 		double bestForMover = (whiteMoved
 				? bestMoveScore.centipawns()
 				: -bestMoveScore.centipawns()) / 100.0;
@@ -196,6 +192,9 @@ public class MoveEvaluationService {
 		if (!afterPosition.isStalemate()
 				&& isBrilliantMove(matchedMoveLoss, playedMove, bestMove, bestForMover, playedForMover)) {
 			return "BRILLIANT";
+		}
+		if (matchedMoveLoss <= matchedScoreTolerance) {
+			return "GOOD";
 		}
 		if (matchedMoveLoss < inaccuracyThreshold) {
 			return "GOOD";
