@@ -108,16 +108,28 @@ public class StockfishService {
 					String engineFailure = null;
 					long matchedSearchStartedAt = System.nanoTime();
 					int matchedSearchCount = 0;
+					int matchedSearchSkippedCount = 0;
 					for (PlayedMoveRequest request : uniqueRequests) {
 						PositionAnalysis rootAnalysis = analysesByFen.get(request.fen());
 						if (rootAnalysis == null || rootAnalysis.evaluation().isCheckmate()
 								|| rootAnalysis.evaluation().isStalemate()) {
+							matchedSearchSkippedCount++;
 							matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
 									rootAnalysis == null ? null : rootAnalysis.evaluation(),
 									"Root position has no searchable move."));
 							continue;
 						}
+						if (request.playedMove().equals(rootAnalysis.bestMove())) {
+							MatchedStatus status = rootAnalysis.evaluation().isMate()
+									? MatchedStatus.MATE_COMPARISON
+									: MatchedStatus.AVAILABLE;
+							matchedAnalyses.put(request, new MatchedMoveAnalysis(rootAnalysis.evaluation(),
+									rootAnalysis.evaluation(), status, null));
+							matchedSearchSkippedCount++;
+							continue;
+						}
 						if (engineFailed) {
+							matchedSearchSkippedCount++;
 							matchedAnalyses.put(request, MatchedMoveAnalysis.unavailable(
 									rootAnalysis.evaluation(),
 									"Skipped after a prior restricted-search failure: " + engineFailure));
@@ -154,11 +166,12 @@ public class StockfishService {
 					if (!engineFailed) {
 						sendCommand(writer, "quit");
 					}
-					if (matchedSearchCount > 0) {
+					if (matchedSearchCount > 0 || matchedSearchSkippedCount > 0) {
 						long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
 								System.nanoTime() - matchedSearchStartedAt);
-						LOGGER.info("Stockfish completed {} matched root-move searches at depth {} in {} ms{}",
-								matchedSearchCount, depth, elapsedMillis,
+						LOGGER.info("Stockfish processed matched root-move requests: {} searches skipped, "
+								+ "{} restricted searches executed at depth {} in {} ms{}",
+								matchedSearchSkippedCount, matchedSearchCount, depth, elapsedMillis,
 								engineFailed ? " before an engine failure" : "");
 					}
 				}

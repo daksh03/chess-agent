@@ -96,7 +96,7 @@ class StockfishServiceTests {
 				    uci) echo 'id name FakeStockfish'; echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100 nodes 10'; echo 'bestmove e2e4' ;;
-				    'go searchmoves e2e4 depth 1') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove e2e4' ;;
+				    'go searchmoves d2d4 depth 1') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove d2d4' ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -104,7 +104,7 @@ class StockfishServiceTests {
 		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
 		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 		StockfishService.PlayedMoveRequest request =
-				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+				new StockfishService.PlayedMoveRequest(startFen, "d2d4");
 
 		StockfishService.AnalysisBatch batch =
 				stockfish.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request, request));
@@ -116,10 +116,44 @@ class StockfishServiceTests {
 				batch.matchedMoveAnalyses().get(request).status());
 		List<String> commands = Files.readAllLines(log);
 		assertTrue(commands.contains("go depth 1"));
-		assertTrue(commands.contains("go searchmoves e2e4 depth 1"));
-		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go searchmoves e2e4 depth 1"));
+		assertTrue(commands.contains("go searchmoves d2d4 depth 1"));
+		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go searchmoves d2d4 depth 1"));
 		assertEquals(1, commands.stream().filter("uci"::equals).count());
-		assertEquals(1, commands.stream().filter("go searchmoves e2e4 depth 1"::equals).count());
+		assertEquals(1, commands.stream().filter("go searchmoves d2d4 depth 1"::equals).count());
+	}
+
+	@Test
+	void reusesRootEvaluationWhenPlayedMoveMatchesBestMove(@TempDir Path tempDir) throws IOException {
+		assumePosixShell();
+		Path log = tempDir.resolve("best-move-uci.log");
+		Path executable = createFakeEngine(tempDir, """
+				#!/bin/sh
+				while IFS= read -r line; do
+				  printf '%s\\n' "$line" >> '@LOG@'
+				  case "$line" in
+				    uci) echo 'uciok' ;;
+				    isready) echo 'readyok' ;;
+				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
+				    quit) exit 0 ;;
+				  esac
+				done
+				""", log);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
+		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+		StockfishService.PlayedMoveRequest request =
+				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+
+		StockfishService.MatchedMoveAnalysis result = stockfish
+				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
+				.matchedMoveAnalyses().get(request);
+
+		assertEquals(100, result.bestMoveScore().centipawns());
+		assertEquals(100, result.playedMoveScore().centipawns());
+		assertEquals(StockfishService.MatchedStatus.AVAILABLE, result.status());
+		assertNull(result.diagnostic());
+		List<String> commands = Files.readAllLines(log);
+		assertTrue(commands.contains("go depth 1"));
+		assertEquals(0, commands.stream().filter(command -> command.startsWith("go searchmoves ")).count());
 	}
 
 	@Test
@@ -142,9 +176,9 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves e2e4 depth 1')
+				    'go searchmoves d2d4 depth 1')
 				      echo 'info depth 1 score cp 50 lowerbound'
-				      echo 'bestmove e2e4'
+				      echo 'bestmove d2d4'
 				      ;;
 				    quit) exit 0 ;;
 				  esac
@@ -153,7 +187,7 @@ class StockfishServiceTests {
 		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
 		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 		StockfishService.PlayedMoveRequest request =
-				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+				new StockfishService.PlayedMoveRequest(startFen, "d2d4");
 
 		StockfishService.MatchedMoveAnalysis result = stockfish
 				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
@@ -174,7 +208,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves e2e4 depth 1') exit 1 ;;
+				    'go searchmoves d2d4 depth 1') exit 1 ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -182,7 +216,7 @@ class StockfishServiceTests {
 		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1000);
 		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 		StockfishService.PlayedMoveRequest request =
-				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+				new StockfishService.PlayedMoveRequest(startFen, "d2d4");
 
 		StockfishService.MatchedMoveAnalysis result = stockfish
 				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))
@@ -205,16 +239,16 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves e2e4 depth 1') sleep 1 & ;;
-				    stop) echo 'bestmove e2e4' ;;
+				    'go searchmoves d2d4 depth 1') sleep 2 & ;;
+				    stop) echo 'bestmove d2d4' ;;
 				    quit) exit 0 ;;
 				  esac
 				done
 				""", log);
-		StockfishService stockfish = new StockfishService(executable.toString(), 1, 500);
+		StockfishService stockfish = new StockfishService(executable.toString(), 1, 1500);
 		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 		StockfishService.PlayedMoveRequest request =
-				new StockfishService.PlayedMoveRequest(startFen, "e2e4");
+				new StockfishService.PlayedMoveRequest(startFen, "d2d4");
 
 		StockfishService.MatchedMoveAnalysis result = stockfish
 				.analyzePositionsWithPlayedMoves(List.of(startFen), List.of(request))

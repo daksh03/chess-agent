@@ -95,3 +95,23 @@
 - **Tests written:** Added raw-loss and classification boundary coverage below/at/above 0.10, negative losses, configurable tolerance, Black-to-move score conversion, unavailable-status enforcement, graph-loss non-fallback in moment selection, and the supplied ply-29 `f3d2` fixture (`matchedMoveLoss=2.86`, `MISTAKE`). Existing fake-UCI tests cover restricted search command, legal move validation, bounded scores, timeout, and engine failure.
 - **Tests executed:** Focused `MoveEvaluationServiceTests`, `ChessAnalysisServiceTests`, and `StockfishServiceTests` passed (47 tests). Full `mvn test` passed (52 tests, 0 failures, 0 errors, 0 skipped). `git diff --check` passed.
 - **Impact/limitations:** Existing response graph fields and classification loss bands are unchanged. `matchedMoveLoss` now reports the raw signed difference; negative values produce `INCONCLUSIVE`, rather than `GOOD`. No original PGN or installed Stockfish binary was available, so actual engine scores/classifications for the supplied ply-29 position and real-engine performance remain unverified. The tests use deterministic position/score fixtures and a POSIX fake UCI process.
+
+## 2026-12-03 — Reuse unrestricted score for the best played move
+
+- **Date:** 2026-12-03
+- **Type:** Performance improvement
+- **Files Changed:** `StockfishService.java`, `PROJECT_CHANGES.md`
+- **Description:** When a validated `PlayedMoveRequest.playedMove` exactly matches the unrestricted analysis's `bestMove`, the service reuses the root evaluation for both matched scores and assigns the same `AVAILABLE` or `MATE_COMPARISON` status used by a completed restricted search. No restricted search is issued for that request. Requests for other legal moves retain the existing restricted-search path. Added logging for skipped and executed restricted searches.
+- **Reason:** Searching the best move again from the same root and with the same configured search returns a redundant candidate score; reuse avoids that engine work while preserving matched-move fields and downstream classification behavior.
+- **Testing:** No test files were changed, as requested. `StockfishServiceTests`: 11 run, 7 passed, 4 failed. The four failures are assertions that expect a restricted search even though their played move (`e2e4`) is the unrestricted `bestMove`; the optimization now correctly reuses the root score, so those fixtures need updating in a later test change. Full `mvn test`: 52 run, 48 passed, 4 failed (the same four assertions). The remaining existing test classes passed: 41 tests. No real Stockfish binary was used.
+- **Impact:** No API, classification threshold, depth, timeout, interruption, process-cleanup, or search-concurrency behavior is intentionally changed. Matched analysis remains in place for non-best played moves. The existing restricted-search tests currently encode the pre-optimization behavior for best-move requests and fail for that expected reason.
+
+## 2026-12-03 — Align restricted-search test fixtures with best-move reuse
+
+- **Date:** 2026-12-03
+- **Type:** Testing
+- **Files Changed:** `StockfishServiceTests.java`, `PROJECT_CHANGES.md`
+- **Description:** Updated restricted-search fake-engine tests to play `d2d4` while the unrestricted engine returns `e2e4`, preserving coverage of restricted score parsing, bounds, engine failure, and timeout. Added a regression test asserting that a played best move reuses the unrestricted evaluation and issues no `searchmoves` command. Increased the timeout fixture's engine timeout and delayed response to avoid initialization timeouts being confused with the intended restricted-search timeout.
+- **Reason:** The previous fake-engine fixtures used the engine's best move as the played move; after the optimization, they exercised score reuse rather than their intended restricted-search behaviors.
+- **Testing:** `StockfishServiceTests`: 12 tests passed. Full `mvn test`: 53 tests passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Tests now reflect the optimized behavior and continue to validate the unchanged restricted-search path for non-best moves. No production code, API, or classification behavior changed in this follow-up.
