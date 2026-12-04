@@ -316,7 +316,7 @@ public class StockfishService {
 			sendCommand(writer, "position fen " + fen);
 			sendCommand(writer, searchMove == null
 					? "go depth " + depth
-					: "go searchmoves " + searchMove + " depth " + depth);
+					: "go depth " + depth + " searchmoves " + searchMove);
 			while (bestMove == null) {
 				String line = readLine(output, searchDeadline, analysisDeadline,
 						analysisStartedAt, searchType + " search for " + location);

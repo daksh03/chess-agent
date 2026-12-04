@@ -125,3 +125,13 @@
 - **Reason:** Individual searches had independent timeouts, so a long game could extend the API request across many sequential searches. In addition, the old try-with-resources order closed `BufferedReader` before `finally` stopped Stockfish. Because the background reader can hold the reader lock while blocked in `readLine()`, closing it could block before process cleanup, preventing timeout exceptions from returning.
 - **Testing:** Added fake-engine tests for overall timeout during unrestricted and matched searches, process termination after expiry, distinction from the existing per-search timeout, and successful matched evaluation within the available deadline. Updated ChessAnalysisService test doubles for the shared absolute-deadline call. Targeted `StockfishServiceTests` and `ChessAnalysisServiceTests`: 21 passed. Full `mvn test`: 56 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed. Fake UCI executables were used; no real Stockfish binary was run.
 - **Impact:** Matched-move evaluation, score/mate handling, classification thresholds, important-moment selection, search depth, and best-move search-skipping behavior remain unchanged. Overall timeout returns an explicit HTTP 504 instead of partial success. Process termination and reader cleanup may take up to the existing one-second graceful-stop interval before forcible termination.
+
+## 2026-12-04 — Correct matched-search UCI command order
+
+- **Date:** 2026-12-04
+- **Type:** Bug fix and testing
+- **Files Changed:** `StockfishService.java`, `StockfishServiceTests.java`, and this log.
+- **Description:** Matched searches now send `go depth <depth> searchmoves <move>`, leaving `searchmoves` and its move list at the end of the UCI command. Updated fake-engine fixtures and assertions to verify the exact command order. Unrestricted searches still send `go depth <depth>`.
+- **Reason:** Stockfish parses `searchmoves` as the final command parameter; placing `depth` after the move can cause restricted searches to be parsed incorrectly.
+- **Testing:** `StockfishServiceTests`: 15 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 56 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Matched evaluation, evaluation semantics, depth, timeouts, classification thresholds, and important-moment selection are unchanged; only the matched UCI command parameter order changed.

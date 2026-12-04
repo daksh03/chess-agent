@@ -97,7 +97,7 @@ class StockfishServiceTests {
 				    uci) echo 'id name FakeStockfish'; echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100 nodes 10'; echo 'bestmove e2e4' ;;
-				    'go searchmoves d2d4 depth 1') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove d2d4' ;;
+				    'go depth 1 searchmoves d2d4') echo 'info depth 1 score cp 50 nodes 10'; echo 'bestmove d2d4' ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -117,10 +117,10 @@ class StockfishServiceTests {
 				batch.matchedMoveAnalyses().get(request).status());
 		List<String> commands = Files.readAllLines(log);
 		assertTrue(commands.contains("go depth 1"));
-		assertTrue(commands.contains("go searchmoves d2d4 depth 1"));
-		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go searchmoves d2d4 depth 1"));
+		assertTrue(commands.contains("go depth 1 searchmoves d2d4"));
+		assertTrue(commands.indexOf("go depth 1") < commands.indexOf("go depth 1 searchmoves d2d4"));
 		assertEquals(1, commands.stream().filter("uci"::equals).count());
-		assertEquals(1, commands.stream().filter("go searchmoves d2d4 depth 1"::equals).count());
+		assertEquals(1, commands.stream().filter("go depth 1 searchmoves d2d4"::equals).count());
 	}
 
 	@Test
@@ -205,7 +205,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves d2d4 depth 1') ;;
+				    'go depth 1 searchmoves d2d4') ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -221,7 +221,7 @@ class StockfishServiceTests {
 		assertTrue(exception.getMessage().contains("overall timeout"));
 		List<String> commands = Files.readAllLines(log);
 		assertTrue(commands.contains("go depth 1"));
-		assertTrue(commands.contains("go searchmoves d2d4 depth 1"));
+		assertTrue(commands.contains("go depth 1 searchmoves d2d4"));
 		long enginePid = Long.parseLong(Files.readString(pidFile).trim());
 		assertFalse(ProcessHandle.of(enginePid).map(ProcessHandle::isAlive).orElse(false),
 				"Stockfish process should be terminated during matched-search timeout cleanup");
@@ -275,7 +275,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves d2d4 depth 1')
+				    'go depth 1 searchmoves d2d4')
 				      echo 'info depth 1 score cp 50 lowerbound'
 				      echo 'bestmove d2d4'
 				      ;;
@@ -307,7 +307,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves d2d4 depth 1') exit 1 ;;
+				    'go depth 1 searchmoves d2d4') exit 1 ;;
 				    quit) exit 0 ;;
 				  esac
 				done
@@ -338,7 +338,7 @@ class StockfishServiceTests {
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
 				    'go depth 1') echo 'info depth 1 score cp 100'; echo 'bestmove e2e4' ;;
-				    'go searchmoves d2d4 depth 1') sleep 2 & ;;
+				    'go depth 1 searchmoves d2d4') sleep 2 & ;;
 				    stop) echo 'bestmove d2d4' ;;
 				    quit) exit 0 ;;
 				  esac
