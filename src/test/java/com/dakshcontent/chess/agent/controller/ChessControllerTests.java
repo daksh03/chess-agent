@@ -93,8 +93,8 @@ class ChessControllerTests {
 				.contentType(MediaType.TEXT_PLAIN)
 				.content(PGN))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(1)))
-				.andExpect(jsonPath("$.pgn").doesNotExist())
+				.andExpect(jsonPath("$.*", hasSize(2)))
+				.andExpect(jsonPath("$.pgn").value(PGN))
 				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
 				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[0].bestMove").doesNotExist())
@@ -133,8 +133,8 @@ class ChessControllerTests {
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"pgn\":\"" + PGN.replace("\n", "\\n").replace("\"", "\\\"") + "\"}"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(1)))
-				.andExpect(jsonPath("$.pgn").doesNotExist())
+				.andExpect(jsonPath("$.*", hasSize(2)))
+				.andExpect(jsonPath("$.pgn").value(PGN))
 				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
 				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist());
 
@@ -152,8 +152,8 @@ class ChessControllerTests {
 				.contentType(MediaType.TEXT_PLAIN)
 				.content(noMomentsPgn))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(1)))
-				.andExpect(jsonPath("$.pgn").doesNotExist())
+				.andExpect(jsonPath("$.*", hasSize(2)))
+				.andExpect(jsonPath("$.pgn").value(noMomentsPgn))
 				.andExpect(jsonPath("$.importantMoments", org.hamcrest.Matchers.empty()));
 
 		verify(chessAnalysisService, times(1)).analyze(noMomentsPgn);

@@ -5,13 +5,13 @@ import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
-public record CompactChessAnalysisResponse(List<ImportantMoment> importantMoments) {
+public record CompactChessAnalysisResponse(String pgn, List<ImportantMoment> importantMoments) {
 
-	public static CompactChessAnalysisResponse from(ChessAnalysisResponse analysis) {
+	public static CompactChessAnalysisResponse from(String pgn, ChessAnalysisResponse analysis) {
 		List<ImportantMoment> importantMoments = analysis.importantMoments().stream()
 				.map(ImportantMoment::from)
 				.toList();
-		return new CompactChessAnalysisResponse(importantMoments);
+		return new CompactChessAnalysisResponse(pgn, importantMoments);
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)

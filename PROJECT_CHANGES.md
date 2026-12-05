@@ -215,3 +215,13 @@
 - **Reason:** The user confirmed the PGN should not be sent in the compact output.
 - **Testing:** Updated compact text and JSON request tests to assert the PGN is absent and important moments remain. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Compact response is now only `{"importantMoments":[...]}`. `?detail=true` remains unchanged.
+
+## 2026-12-05 — Restore PGN to compact response
+
+- **Date:** 2026-12-05
+- **Type:** API response correction and testing
+- **Files Changed:** `CompactChessAnalysisResponse.java`, `ChessController.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Restored the original submitted PGN as a top-level field in the default compact response; important-moment payload fields remain unchanged.
+- **Reason:** The user clarified that PGN must remain in the compact response.
+- **Testing:** Updated compact text and JSON request tests to verify the exact submitted PGN is returned. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Compact response is `{"pgn":"...","importantMoments":[...]}`. Detailed mode remains unchanged.
