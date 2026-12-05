@@ -23,21 +23,18 @@ public class ChessController {
 
 	@PostMapping(value = "/analyze", consumes = MediaType.TEXT_PLAIN_VALUE)
 	public Object analyze(@RequestBody String pgn,
-			@RequestParam(defaultValue = "compact") String format) {
-		return analyzeInFormat(pgn, format);
+			@RequestParam(defaultValue = "false") boolean detail) {
+		return analyzeInFormat(pgn, detail);
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.APPLICATION_JSON_VALUE)
 	public Object analyzeJson(@RequestBody ChessAnalysisRequest request,
-			@RequestParam(defaultValue = "compact") String format) {
-		return analyzeInFormat(request.pgn(), format);
+			@RequestParam(defaultValue = "false") boolean detail) {
+		return analyzeInFormat(request.pgn(), detail);
 	}
 
-	private Object analyzeInFormat(String pgn, String format) {
-		return switch (format.toLowerCase(java.util.Locale.ROOT)) {
-			case "compact" -> CompactChessAnalysisResponse.from(chessAnalysisService.analyze(pgn));
-			case "detailed" -> chessAnalysisService.analyze(pgn);
-			default -> throw new IllegalArgumentException("Analysis format must be 'compact' or 'detailed'");
-		};
+	private Object analyzeInFormat(String pgn, boolean detail) {
+		var analysis = chessAnalysisService.analyze(pgn);
+		return detail ? analysis : CompactChessAnalysisResponse.from(analysis);
 	}
 }

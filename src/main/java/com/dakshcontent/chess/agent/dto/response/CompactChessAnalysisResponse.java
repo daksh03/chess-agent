@@ -10,11 +10,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record CompactChessAnalysisResponse(String whitePlayer, String blackPlayer, String result, String date,
 		String event, String site, int totalPlies, Map<String, Integer> classificationCounts,
-		List<Integer> importantMomentPlies, List<CompactMoveAnalysis> moves) {
+		List<String> moves, List<ImportantMoment> importantMoments) {
 
 	public static CompactChessAnalysisResponse from(ChessAnalysisResponse analysis) {
-		List<CompactMoveAnalysis> moves = analysis.moves().stream()
-				.map(CompactMoveAnalysis::from)
+		List<String> moves = analysis.moves().stream()
+				.map(MoveAnalysis::playedMove)
 				.toList();
 		Map<String, Integer> classificationCounts = new LinkedHashMap<>();
 		for (MoveAnalysis move : analysis.moves()) {
@@ -22,28 +22,27 @@ public record CompactChessAnalysisResponse(String whitePlayer, String blackPlaye
 					Objects.requireNonNull(move.classification(), "Move classification must be present"), 1,
 					Integer::sum);
 		}
-		List<Integer> importantMomentPlies = analysis.importantMoments().stream()
-				.map(MoveAnalysis::plyNumber)
+		List<ImportantMoment> importantMoments = analysis.importantMoments().stream()
+				.map(ImportantMoment::from)
 				.toList();
 
 		return new CompactChessAnalysisResponse(
 				analysis.whitePlayer(), analysis.blackPlayer(), analysis.result(), analysis.date(),
 				analysis.event(), analysis.site(), moves.size(),
-				Collections.unmodifiableMap(classificationCounts), importantMomentPlies, moves);
+				Collections.unmodifiableMap(classificationCounts), moves, importantMoments);
 	}
 
-	public record CompactMoveAnalysis(int plyNumber, int fullMoveNumber, String movingColor, String playedMove,
-			String bestMove, String classification, Double matchedMoveLoss, String matchedEvaluationStatus,
+	public record ImportantMoment(int ply, String move, String bestMove, String classification,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Double loss,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer mateBefore,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer mateAfter,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer bestMoveMate,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer playedMoveMate) {
 
-		private static CompactMoveAnalysis from(MoveAnalysis move) {
-			return new CompactMoveAnalysis(
-					move.plyNumber(), move.fullMoveNumber(), move.movingColor(), move.playedMove(),
-					move.bestMove(), move.classification(), move.matchedMoveLoss(),
-					move.matchedEvaluationStatus(), move.mateBefore(), move.mateAfter(),
+		private static ImportantMoment from(MoveAnalysis move) {
+			return new ImportantMoment(
+					move.plyNumber(), move.playedMove(), move.bestMove(), move.classification(),
+					move.matchedMoveLoss(), move.mateBefore(), move.mateAfter(),
 					move.bestMoveMate(), move.playedMoveMate());
 		}
 	}

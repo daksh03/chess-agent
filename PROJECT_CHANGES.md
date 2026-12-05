@@ -165,3 +165,13 @@
 - **Reason:** The complete suite intermittently failed with `NoSuchFileException` for that log despite the timeout behavior itself being correct; the file-existence assertion was not needed to verify the intended distinction.
 - **Testing:** Targeted `StockfishServiceTests` and `ChessControllerTests`: 19 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Production behavior is unchanged; the timeout test now asserts its contract without depending on process-output logging timing.
+
+## 2026-12-05 — Refine compact analysis response on the existing route
+
+- **Date:** 2026-12-05
+- **Type:** API response adjustment and testing
+- **Files Changed:** `ChessController.java`, `CompactChessAnalysisResponse.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Kept a single `POST /api/chess/analyze` route, with compact output by default and the original detailed response selected by `?detail=true`. The compact response now returns all played moves as an ordered array of UCI strings and includes detailed fields only for important moments (`ply`, `move`, `bestMove`, `classification`, matched loss as `loss`, and non-null mate values). Classification counts continue to count every move.
+- **Reason:** Match the compact API shape to the commentary consumer while avoiding duplicate move objects for every ply, without changing internal analysis or classifications.
+- **Testing:** Updated controller tests for compact text/JSON requests, detailed text/JSON requests, move order, important moment references and mate fields, all classification counts, and single analysis invocation. Targeted `ChessControllerTests`: 4 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** The default remains compact. Existing clients requiring the detailed response must use `?detail=true`. The prior `format` parameter is no longer the detailed-mode selector.
