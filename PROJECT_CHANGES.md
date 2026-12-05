@@ -175,3 +175,13 @@
 - **Reason:** Match the compact API shape to the commentary consumer while avoiding duplicate move objects for every ply, without changing internal analysis or classifications.
 - **Testing:** Updated controller tests for compact text/JSON requests, detailed text/JSON requests, move order, important moment references and mate fields, all classification counts, and single analysis invocation. Targeted `ChessControllerTests`: 4 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** The default remains compact. Existing clients requiring the detailed response must use `?detail=true`. The prior `format` parameter is no longer the detailed-mode selector.
+
+## 2026-12-05 — Shape compact response for commentary input
+
+- **Date:** 2026-12-05
+- **Type:** API response feature and testing
+- **Files Changed:** `ChessController.java`, `CompactChessAnalysisResponse.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Nested compact game metadata under `game`, including Elo and termination headers when available. Kept the complete ordered UCI move list and existing classification counts; important moments remain those already selected and include only compact move, loss, and applicable mate information. Missing optional metadata and matched losses are omitted. Added validation that each important moment's ply and move match the full move list.
+- **Reason:** Reduce commentary-agent payload size while retaining game context, all played moves, selected moments, and mate details.
+- **Testing:** Added focused tests for metadata presence/omission, compact payload shape, move order, important moment references, classification-count total, mate data, missing matched loss, detailed response structure, both request formats, and single analysis execution. Targeted `ChessControllerTests`: 6 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 62 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Compact response is still the default at the existing endpoint. The original detailed response remains available unchanged with `?detail=true`. Stockfish analysis and classification behavior are unchanged.

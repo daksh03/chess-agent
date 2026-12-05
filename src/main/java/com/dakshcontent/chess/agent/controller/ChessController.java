@@ -10,15 +10,18 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dakshcontent.chess.agent.dto.ChessAnalysisRequest;
 import com.dakshcontent.chess.agent.dto.response.CompactChessAnalysisResponse;
 import com.dakshcontent.chess.agent.service.ChessAnalysisService;
+import com.dakshcontent.chess.agent.service.PgnService;
 
 @RestController
 @RequestMapping("/api/chess")
 public class ChessController {
 
 	private final ChessAnalysisService chessAnalysisService;
+	private final PgnService pgnService;
 
-	public ChessController(ChessAnalysisService chessAnalysisService) {
+	public ChessController(ChessAnalysisService chessAnalysisService, PgnService pgnService) {
 		this.chessAnalysisService = chessAnalysisService;
+		this.pgnService = pgnService;
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.TEXT_PLAIN_VALUE)
@@ -35,6 +38,10 @@ public class ChessController {
 
 	private Object analyzeInFormat(String pgn, boolean detail) {
 		var analysis = chessAnalysisService.analyze(pgn);
-		return detail ? analysis : CompactChessAnalysisResponse.from(analysis);
+		return detail ? analysis : CompactChessAnalysisResponse.from(
+				analysis,
+				pgnService.getHeader(pgn, "WhiteElo"),
+				pgnService.getHeader(pgn, "BlackElo"),
+				pgnService.getHeader(pgn, "Termination"));
 	}
 }

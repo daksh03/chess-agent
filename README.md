@@ -40,4 +40,4 @@ Matched centipawn loss uses the existing 0.30/1.0/2.0-pawn classification bands.
 
 ## Analysis response formats
 
-`POST /api/chess/analyze` accepts the existing `text/plain` PGN or JSON `{"pgn":"..."}` request and returns a compact response by default. Its `moves` array contains ordered UCI move strings, while `importantMoments` contains detailed entries only for selected moves. Classification counts include every move. Use `?detail=true` to request the original detailed response structure.
+`POST /api/chess/analyze` accepts the existing `text/plain` PGN or JSON `{"pgn":"..."}` request and returns a compact response by default. The compact response contains a `game` object with available player, result, event, date, site, Elo, and termination metadata; `totalPlies`; classification counts; the complete ordered UCI `moves` array; and compact `importantMoments` selected by the existing analysis. A moment contains its ply, played move, best move, classification, matched loss when available, and mate values when relevant. Missing optional PGN headers and unavailable matched losses are omitted. Use `?detail=true` to request the original detailed response structure.
