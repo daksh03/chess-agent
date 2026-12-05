@@ -185,3 +185,13 @@
 - **Reason:** Reduce commentary-agent payload size while retaining game context, all played moves, selected moments, and mate details.
 - **Testing:** Added focused tests for metadata presence/omission, compact payload shape, move order, important moment references, classification-count total, mate data, missing matched loss, detailed response structure, both request formats, and single analysis execution. Targeted `ChessControllerTests`: 6 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 62 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Compact response is still the default at the existing endpoint. The original detailed response remains available unchanged with `?detail=true`. Stockfish analysis and classification behavior are unchanged.
+
+## 2026-12-05 — Minimize commentary analysis payload
+
+- **Date:** 2026-12-05
+- **Type:** API response adjustment and testing
+- **Files Changed:** `ChessController.java`, `CompactChessAnalysisResponse.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Reduced the default response to the submitted PGN and the already-selected important moments. Each moment contains ply, played move, classification, available best move and matched loss, and applicable mate values; unavailable optional values are omitted.
+- **Reason:** Minimize commentary-agent input while preserving original game context and the selected analysis details needed to explain key moments.
+- **Testing:** Added/updated focused tests for exact top-level fields, original PGN preservation, moment move/classification mapping, omitted unavailable values, mate fields, the unchanged detailed mode, and both request formats. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Default compact JSON is smaller and has a new shape; clients needing the detailed response continue to use `?detail=true`. Stockfish, matched-loss calculations, classifications, and important-moment selection are unchanged.
