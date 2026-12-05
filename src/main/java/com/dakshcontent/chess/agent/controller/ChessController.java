@@ -35,6 +35,6 @@ public class ChessController {
 
 	private Object analyzeInFormat(String pgn, boolean detail) {
 		var analysis = chessAnalysisService.analyze(pgn);
-		return detail ? analysis : CompactChessAnalysisResponse.from(pgn, analysis);
+		return detail ? analysis : CompactChessAnalysisResponse.from(analysis);
 	}
 }

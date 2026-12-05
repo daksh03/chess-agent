@@ -205,3 +205,13 @@
 - **Reason:** The played move can be reconstructed from the unchanged submitted PGN and ply, further reducing commentary payload size.
 - **Testing:** Added assertions for original PGN and ply preservation, omitted played moves, omission of a same-as-played best move, retention of a distinct best move and mate fields, and unchanged detailed response behavior. Targeted and full test results: pending.
 - **Impact:** Compact response moments no longer include played moves. The detailed `?detail=true` response and all analysis behavior are unchanged.
+
+## 2026-12-05 — Remove PGN from compact response
+
+- **Date:** 2026-12-05
+- **Type:** API response adjustment and testing
+- **Files Changed:** `CompactChessAnalysisResponse.java`, `ChessController.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Removed the submitted PGN from the default compact response; it now contains only `importantMoments`.
+- **Reason:** The user confirmed the PGN should not be sent in the compact output.
+- **Testing:** Updated compact text and JSON request tests to assert the PGN is absent and important moments remain. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Compact response is now only `{"importantMoments":[...]}`. `?detail=true` remains unchanged.
