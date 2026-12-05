@@ -15,7 +15,7 @@ public record CompactChessAnalysisResponse(String pgn, List<ImportantMoment> imp
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
-	public record ImportantMoment(int ply, String playedMove,
+	public record ImportantMoment(int ply,
 			@JsonInclude(JsonInclude.Include.NON_EMPTY) String bestMove, String classification,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Double loss,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer mateBefore,
@@ -25,11 +25,12 @@ public record CompactChessAnalysisResponse(String pgn, List<ImportantMoment> imp
 
 		private static ImportantMoment from(MoveAnalysis move) {
 			String bestMove = move.bestMove();
-			if (bestMove != null && (bestMove.isBlank() || "(none)".equals(bestMove))) {
+			if (bestMove != null && (bestMove.isBlank() || "(none)".equals(bestMove)
+					|| bestMove.equals(move.playedMove()))) {
 				bestMove = null;
 			}
 			return new ImportantMoment(
-					move.plyNumber(), move.playedMove(), bestMove,
+					move.plyNumber(), bestMove,
 					Objects.requireNonNull(move.classification(), "Move classification must be present"),
 					move.matchedMoveLoss(), move.mateBefore(), move.mateAfter(),
 					move.bestMoveMate(), move.playedMoveMate());

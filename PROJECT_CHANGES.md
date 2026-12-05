@@ -195,3 +195,13 @@
 - **Reason:** Minimize commentary-agent input while preserving original game context and the selected analysis details needed to explain key moments.
 - **Testing:** Added/updated focused tests for exact top-level fields, original PGN preservation, moment move/classification mapping, omitted unavailable values, mate fields, the unchanged detailed mode, and both request formats. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Default compact JSON is smaller and has a new shape; clients needing the detailed response continue to use `?detail=true`. Stockfish, matched-loss calculations, classifications, and important-moment selection are unchanged.
+
+## 2026-12-05 — Omit reconstructable move data from commentary response
+
+- **Date:** 2026-12-05
+- **Type:** API response adjustment and testing
+- **Files Changed:** `CompactChessAnalysisResponse.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Removed `playedMove` from compact important moments. The optional best move is omitted if absent, empty, `(none)`, or identical to the played move; unavailable loss and mate fields remain omitted.
+- **Reason:** The played move can be reconstructed from the unchanged submitted PGN and ply, further reducing commentary payload size.
+- **Testing:** Added assertions for original PGN and ply preservation, omitted played moves, omission of a same-as-played best move, retention of a distinct best move and mate fields, and unchanged detailed response behavior. Targeted and full test results: pending.
+- **Impact:** Compact response moments no longer include played moves. The detailed `?detail=true` response and all analysis behavior are unchanged.

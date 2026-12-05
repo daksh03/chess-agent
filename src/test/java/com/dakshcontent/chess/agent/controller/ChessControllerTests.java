@@ -96,18 +96,18 @@ class ChessControllerTests {
 				.andExpect(jsonPath("$.*", hasSize(2)))
 				.andExpect(jsonPath("$.pgn").value(PGN))
 				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
-				.andExpect(jsonPath("$.importantMoments[0].playedMove").value("e2e4"))
-				.andExpect(jsonPath("$.importantMoments[0].bestMove").value("d2d4"))
+				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.importantMoments[0].bestMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[0].classification").value("GOOD"))
 				.andExpect(jsonPath("$.importantMoments[0].loss").value(0.01))
 				.andExpect(jsonPath("$.importantMoments[0].mateBefore").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[1].ply").value(2))
-				.andExpect(jsonPath("$.importantMoments[1].playedMove").value("e7e5"))
+				.andExpect(jsonPath("$.importantMoments[1].playedMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[1].classification").value("UNAVAILABLE"))
 				.andExpect(jsonPath("$.importantMoments[1].loss").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[2].ply").value(3))
-				.andExpect(jsonPath("$.importantMoments[2].playedMove").value("g1f3"))
 				.andExpect(jsonPath("$.importantMoments[2].bestMove").value("b1c3"))
+				.andExpect(jsonPath("$.importantMoments[2].playedMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[2].classification").value("MISSED_MATE"))
 				.andExpect(jsonPath("$.importantMoments[2].loss").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[2].mateBefore").value(4))
@@ -115,7 +115,7 @@ class ChessControllerTests {
 				.andExpect(jsonPath("$.importantMoments[2].bestMoveMate").value(2))
 				.andExpect(jsonPath("$.importantMoments[2].playedMoveMate").value(-3))
 				.andExpect(jsonPath("$.importantMoments[3].ply").value(5))
-				.andExpect(jsonPath("$.importantMoments[3].playedMove").value("f3g5"))
+				.andExpect(jsonPath("$.importantMoments[3].playedMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[3].classification").value("CHECKMATE"))
 				.andExpect(jsonPath("$.importantMoments[3].bestMove").doesNotExist())
 				.andExpect(jsonPath("$.importantMoments[3].mateAfter").value(0))
@@ -135,7 +135,8 @@ class ChessControllerTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.*", hasSize(2)))
 				.andExpect(jsonPath("$.pgn").value(PGN))
-				.andExpect(jsonPath("$.importantMoments[0].playedMove").value("e2e4"));
+				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
+				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist());
 
 		verify(chessAnalysisService, times(1)).analyze(PGN);
 	}
@@ -158,7 +159,7 @@ class ChessControllerTests {
 	}
 
 	private ChessAnalysisResponse analysis() {
-		MoveAnalysis ordinary = new MoveAnalysis(1, "e2e4", "d2d4", "before-fen", "after-fen",
+		MoveAnalysis ordinary = new MoveAnalysis(1, "e2e4", "e2e4", "before-fen", "after-fen",
 				0.1, 0.09, 0.01, "GOOD", null, null, "ACTIVE", "ACTIVE",
 				1, 1, "WHITE", 0.1, null, 0.09, null, 0.01, "AVAILABLE", null);
 		MoveAnalysis unavailable = new MoveAnalysis(2, "e7e5", "c7c5", "missing-before", "missing-after",
