@@ -4,10 +4,11 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.dakshcontent.chess.agent.dto.ChessAnalysisRequest;
-import com.dakshcontent.chess.agent.dto.response.ChessAnalysisResponse;
+import com.dakshcontent.chess.agent.dto.response.CompactChessAnalysisResponse;
 import com.dakshcontent.chess.agent.service.ChessAnalysisService;
 
 @RestController
@@ -21,12 +22,22 @@ public class ChessController {
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.TEXT_PLAIN_VALUE)
-	public ChessAnalysisResponse analyze(@RequestBody String pgn) {
-		return chessAnalysisService.analyze(pgn);
+	public Object analyze(@RequestBody String pgn,
+			@RequestParam(defaultValue = "compact") String format) {
+		return analyzeInFormat(pgn, format);
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.APPLICATION_JSON_VALUE)
-	public ChessAnalysisResponse analyzeJson(@RequestBody ChessAnalysisRequest request) {
-		return chessAnalysisService.analyze(request.pgn());
+	public Object analyzeJson(@RequestBody ChessAnalysisRequest request,
+			@RequestParam(defaultValue = "compact") String format) {
+		return analyzeInFormat(request.pgn(), format);
+	}
+
+	private Object analyzeInFormat(String pgn, String format) {
+		return switch (format.toLowerCase(java.util.Locale.ROOT)) {
+			case "compact" -> CompactChessAnalysisResponse.from(chessAnalysisService.analyze(pgn));
+			case "detailed" -> chessAnalysisService.analyze(pgn);
+			default -> throw new IllegalArgumentException("Analysis format must be 'compact' or 'detailed'");
+		};
 	}
 }

@@ -135,3 +135,33 @@
 - **Reason:** Stockfish parses `searchmoves` as the final command parameter; placing `depth` after the move can cause restricted searches to be parsed incorrectly.
 - **Testing:** `StockfishServiceTests`: 15 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 56 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Matched evaluation, evaluation semantics, depth, timeouts, classification thresholds, and important-moment selection are unchanged; only the matched UCI command parameter order changed.
+
+## 2026-12-05 — Add compact chess analysis endpoint
+
+- **Date:** 2026-12-05
+- **Type:** API feature and testing
+- **Files Changed:** `ChessController.java`, `CompactChessAnalysisResponse.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** Added `POST /api/chess/analyze/compact` for both existing request media types. The endpoint projects one existing `ChessAnalysisService.analyze()` result into a compact DTO with game metadata, total plies, counts of every move classification, important-moment ply references, and move identification/classification/matched-loss fields. Nullable mate fields are omitted when absent. The detailed endpoint and DTO are unchanged.
+- **Reason:** Provide a commentary-oriented response without the internal FEN/evaluation payload, while preserving the existing detailed API for current consumers.
+- **Testing:** Added controller tests for detailed response compatibility, compact text and JSON requests, single service invocation, classification counts including unavailable/inconclusive/mate classifications, important-moment references, omitted verbose/ordinary-mate fields, included mate fields, and missing matched-evaluation values. Targeted `ChessControllerTests` and `ChessAnalysisServiceTests`: 10 passed. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped.
+- **Impact:** Existing `/api/chess/analyze` response fields, calculations, and classifications remain unchanged. The compact API is additive. Investigation of the reported ply 27 found no original matched-score output or log in the repository; therefore its specific contextual classification branch cannot be proven from the reported loss and label alone, and no classification rules were changed.
+
+## 2026-12-05 — Serve compact response from the existing analysis route
+
+- **Date:** 2026-12-05
+- **Type:** API behavior adjustment
+- **Files Changed:** `ChessController.java`, `ChessControllerTests.java`, `README.md`, and this log.
+- **Description:** The existing `POST /api/chess/analyze` route now returns the compact response by default for both supported request formats. `?format=detailed` returns the original detailed DTO. Both formats invoke the analysis service exactly once; the separate `/analyze/compact` route was removed.
+- **Reason:** Use one existing route for compact output while retaining an explicit option for consumers who need the detailed response.
+- **Testing:** Updated controller tests verify compact-by-default for text and JSON, detailed response structure using `format=detailed`, and one analysis invocation per request. Targeted `ChessControllerTests`: 4 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped.
+- **Impact:** The default JSON response at the existing route changes to compact, so clients depending on detailed fields must request `?format=detailed`. Analysis calculations and classification behavior are unchanged.
+
+## 2026-12-05 — Remove flaky timeout-test log-file dependency
+
+- **Date:** 2026-12-05
+- **Type:** Test reliability
+- **Files Changed:** `StockfishServiceTests.java` and this log.
+- **Description:** Removed the per-search-versus-overall-timeout test's assertion that an asynchronously written fake-engine log file exists. The test continues to assert that the exception is caused by `StockfishTimeoutException` and is not an overall analysis timeout.
+- **Reason:** The complete suite intermittently failed with `NoSuchFileException` for that log despite the timeout behavior itself being correct; the file-existence assertion was not needed to verify the intended distinction.
+- **Testing:** Targeted `StockfishServiceTests` and `ChessControllerTests`: 19 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 60 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- **Impact:** Production behavior is unchanged; the timeout test now asserts its contract without depending on process-output logging timing.

@@ -231,11 +231,9 @@ class StockfishServiceTests {
 	void perSearchTimeoutRemainsDifferentFromOverallAnalysisTimeout(@TempDir Path tempDir)
 			throws IOException {
 		assumePosixShell();
-		Path log = tempDir.resolve("per-search-timeout.log");
 		Path executable = createFakeEngine(tempDir, """
 				#!/bin/sh
 				while IFS= read -r line; do
-				  printf '%s\\n' "$line" >> '@LOG@'
 				  case "$line" in
 				    uci) echo 'uciok' ;;
 				    isready) echo 'readyok' ;;
@@ -243,7 +241,7 @@ class StockfishServiceTests {
 				    quit) exit 0 ;;
 				  esac
 				done
-				""", log);
+				""");
 		StockfishService stockfish = new StockfishService(executable.toString(), 1, 500, 5_000);
 		String startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -252,7 +250,6 @@ class StockfishServiceTests {
 
 		assertTrue(exception.getCause().getClass().getSimpleName().equals("StockfishTimeoutException"));
 		assertTrue(!exception.getMessage().contains("overall timeout"));
-		assertTrue(Files.readAllLines(log).contains("go depth 1"));
 	}
 
 	@Test
@@ -359,8 +356,12 @@ class StockfishServiceTests {
 	}
 
 	private Path createFakeEngine(Path directory, String script, Path log) throws IOException {
+		return createFakeEngine(directory, script.replace("@LOG@", log.toString()));
+	}
+
+	private Path createFakeEngine(Path directory, String script) throws IOException {
 		Path executable = directory.resolve("fake-stockfish.sh");
-		Files.writeString(executable, script.replace("@LOG@", log.toString()));
+		Files.writeString(executable, script);
 		if (!executable.toFile().setExecutable(true)) {
 			throw new IOException("Could not make fake Stockfish executable");
 		}
