@@ -225,3 +225,13 @@
 - **Reason:** The user clarified that PGN must remain in the compact response.
 - **Testing:** Updated compact text and JSON request tests to verify the exact submitted PGN is returned. Targeted `ChessControllerTests`: 5 passed, 0 failures, 0 errors, 0 skipped. Full `mvn test`: 61 passed, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - **Impact:** Compact response is `{"pgn":"...","importantMoments":[...]}`. Detailed mode remains unchanged.
+
+## 2026-12-06 — Replace Gemini manual integration with official SDK
+
+- **Date:** 2026-12-06
+- **Type:** Feature / dependency integration
+- **Files Changed:** `pom.xml`, `application.properties`, `README.md`, `ApiExceptionHandler.java`, commentary controller/DTO/service/client/prompt classes, and this log.
+- **Description:** Added the official `com.google.genai:google-genai:1.57.0` dependency and replaced Gemini manual HTTP communication with the SDK. Added compact-analysis commentary DTOs, prompt building, structured JSON output configuration, ply validation, and the `/api/chess/commentary` endpoint.
+- **Reason:** Use Google's supported Java SDK for Gemini communication while preserving the existing chess-analysis pipeline.
+- **Testing:** No test cases added or modified, as requested. Maven compilation succeeded with `mvn -DskipTests compile`; test suite was not run.
+- **Impact:** Gemini now requires `GEMINI_API_KEY` at request time and a configurable model. Existing Stockfish and detailed `/api/chess/analyze` behavior remain unchanged.

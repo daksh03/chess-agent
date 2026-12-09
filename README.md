@@ -41,3 +41,33 @@ Matched centipawn loss uses the existing 0.30/1.0/2.0-pawn classification bands.
 ## Analysis response formats
 
 `POST /api/chess/analyze` accepts the existing `text/plain` PGN or JSON `{"pgn":"..."}` request and returns a compact response containing the submitted PGN and the existing selected `importantMoments`. Each moment includes its ply and classification, a best move when it differs from the played move, matched loss when available, and mate values when relevant. Use `?detail=true` to request the original detailed response structure.
+
+## Gemini commentary
+
+Set the API key in the environment before starting the application:
+
+```bash
+export GEMINI_API_KEY="your-api-key"
+```
+
+Configure the SDK model and output limit in `application.properties`:
+
+- `gemini.model=gemini-2.5-flash-lite`
+- `gemini.response-timeout-ms=60000`
+- `gemini.max-output-tokens=1500`
+
+Send the compact analysis response to:
+
+`POST /api/chess/commentary`
+
+Example response:
+
+```json
+{
+  "intro": "A closely fought opening sets up an important turning point.",
+  "commentary": [
+    {"ply": 19, "text": "This is where the position begins to change."}
+  ],
+  "outro": "The final position rewards careful planning."
+}
+```
