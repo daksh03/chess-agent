@@ -1,5 +1,7 @@
 package com.dakshcontent.chess.agent.controller;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -8,17 +10,24 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.dakshcontent.chess.agent.dto.ChessAnalysisRequest;
+import com.dakshcontent.chess.agent.dto.commentary.CommentaryResponse;
+import com.dakshcontent.chess.agent.dto.response.ChessAnalysisWithCommentaryResponse;
 import com.dakshcontent.chess.agent.dto.response.CompactChessAnalysisResponse;
 import com.dakshcontent.chess.agent.service.ChessAnalysisService;
+import com.dakshcontent.chess.agent.service.commentary.CommentaryService;
 
 @RestController
 @RequestMapping("/api/chess")
 public class ChessController {
 
-	private final ChessAnalysisService chessAnalysisService;
+	private static final Logger log = LoggerFactory.getLogger(ChessController.class);
 
-	public ChessController(ChessAnalysisService chessAnalysisService) {
+	private final ChessAnalysisService chessAnalysisService;
+	private final CommentaryService commentaryService;
+
+	public ChessController(ChessAnalysisService chessAnalysisService, CommentaryService commentaryService) {
 		this.chessAnalysisService = chessAnalysisService;
+		this.commentaryService = commentaryService;
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.TEXT_PLAIN_VALUE)
@@ -35,6 +44,17 @@ public class ChessController {
 
 	private Object analyzeInFormat(String pgn, boolean detail) {
 		var analysis = chessAnalysisService.analyze(pgn);
-		return detail ? analysis : CompactChessAnalysisResponse.from(pgn, analysis);
+		if (detail) {
+			return analysis;
+		}
+
+		CompactChessAnalysisResponse compactAnalysis = CompactChessAnalysisResponse.from(pgn, analysis);
+		try {
+			CommentaryResponse commentary = commentaryService.generate(compactAnalysis);
+			return ChessAnalysisWithCommentaryResponse.success(compactAnalysis, commentary);
+		} catch (RuntimeException exception) {
+			log.warn("Commentary generation failed: {}", exception.getClass().getSimpleName());
+			return ChessAnalysisWithCommentaryResponse.failure(compactAnalysis);
+		}
 	}
 }

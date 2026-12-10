@@ -235,3 +235,13 @@
 - **Reason:** Use Google's supported Java SDK for Gemini communication while preserving the existing chess-analysis pipeline.
 - **Testing:** No test cases added or modified, as requested. Maven compilation succeeded with `mvn -DskipTests compile`; test suite was not run.
 - **Impact:** Gemini now requires `GEMINI_API_KEY` at request time and a configurable model. Existing Stockfish and detailed `/api/chess/analyze` behavior remain unchanged.
+
+## 2026-12-10 — Generate commentary in the analysis response
+
+- **Date:** 2026-12-10
+- **Type:** Feature
+- **Files Changed:** `ChessController.java`, `ChessAnalysisWithCommentaryResponse.java`, `CommentaryPromptBuilder.java`, `README.md`, and this log.
+- **Description:** The default `POST /api/chess/analyze` workflow now builds its existing compact analysis once and passes that object directly to the existing `CommentaryService`. The response combines the compact analysis with Gemini commentary and a commentary status. Commentary failures preserve the completed analysis and return a safe error message. The prompt now targets YouTube Shorts narration with one sentence of at most 12 words per important moment, supplied ply preservation, and constraints against invented details and spoken UCI notation. The `detail=true` behavior and standalone `/api/chess/commentary` endpoint are unchanged.
+- **Reason:** Let clients submit PGN once to receive both existing Stockfish analysis and generated commentary, without repeating engine analysis or duplicating Gemini integration.
+- **Testing:** No tests were added or modified, as requested. `mvn -DskipTests compile` succeeded. Tests were not run.
+- **Impact:** Default compact analysis responses are now wrapped as `analysis` and include `commentaryStatus`, `commentary`, and (on failure) `commentaryError`. Detailed responses and Stockfish analysis fields/classifications remain unchanged.

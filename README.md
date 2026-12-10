@@ -40,7 +40,29 @@ Matched centipawn loss uses the existing 0.30/1.0/2.0-pawn classification bands.
 
 ## Analysis response formats
 
-`POST /api/chess/analyze` accepts the existing `text/plain` PGN or JSON `{"pgn":"..."}` request and returns a compact response containing the submitted PGN and the existing selected `importantMoments`. Each moment includes its ply and classification, a best move when it differs from the played move, matched loss when available, and mate values when relevant. Use `?detail=true` to request the original detailed response structure.
+`POST /api/chess/analyze` accepts the existing `text/plain` PGN or JSON `{"pgn":"..."}` request. By default, one request runs Stockfish once, then generates Gemini YouTube Shorts commentary from that same compact analysis:
+
+```json
+{
+  "analysis": {
+    "pgn": "...",
+    "importantMoments": [
+      {"ply": 19, "classification": "BLUNDER", "bestMove": "e7e5", "loss": 2.1}
+    ]
+  },
+  "commentaryStatus": "SUCCESS",
+  "commentary": {
+    "intro": "One brief setup for the game.",
+    "commentary": [
+      {"ply": 19, "text": "One short sentence capturing the turning point."}
+    ],
+    "outro": "A concise closing line."
+  },
+  "commentaryError": null
+}
+```
+
+Commentary generation failures do not discard chess analysis. In that case, `commentaryStatus` is `FAILED`, `commentary` is `null`, and `commentaryError` contains a safe error message. Use `?detail=true` to request the original detailed analysis response without commentary.
 
 ## Gemini commentary
 
@@ -56,7 +78,7 @@ Configure the SDK model and output limit in `application.properties`:
 - `gemini.response-timeout-ms=60000`
 - `gemini.max-output-tokens=1500`
 
-Send the compact analysis response to:
+The standalone commentary endpoint remains available for clients that already have a compact analysis response:
 
 `POST /api/chess/commentary`
 
