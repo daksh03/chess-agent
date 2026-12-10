@@ -245,3 +245,33 @@
 - **Reason:** Let clients submit PGN once to receive both existing Stockfish analysis and generated commentary, without repeating engine analysis or duplicating Gemini integration.
 - **Testing:** No tests were added or modified, as requested. `mvn -DskipTests compile` succeeded. Tests were not run.
 - **Impact:** Default compact analysis responses are now wrapped as `analysis` and include `commentaryStatus`, `commentary`, and (on failure) `commentaryError`. Detailed responses and Stockfish analysis fields/classifications remain unchanged.
+
+## 2026-12-10 — Preserve ChessController constructor compatibility
+
+- **Date:** 2026-12-10
+- **Type:** Bug Fix
+- **Files Changed:** `ChessController.java` and this log.
+- **Description:** Retained the original one-argument `ChessController(ChessAnalysisService)` constructor for existing direct instantiations and explicitly marked the two-argument constructor for Spring dependency injection. If the compatibility constructor is used for compact analysis without commentary wiring, the response reports commentary failure while preserving analysis.
+- **Reason:** Existing controller callers and tests still compile against the prior constructor signature.
+- **Testing:** `mvn -DskipTests compile` succeeded after this adjustment. Tests were not run.
+- **Impact:** Spring-managed requests continue to invoke the configured `CommentaryService`; existing one-argument construction remains source-compatible.
+
+## 2026-12-10 — Allow startup without Gemini credentials
+
+- **Date:** 2026-12-10
+- **Type:** Configuration bug fix
+- **Files Changed:** `application.properties` and this log.
+- **Description:** Made the `GEMINI_API_KEY` placeholder optional so the application can start without Gemini credentials; Gemini requests still report commentary generation failure safely when no key is configured.
+- **Reason:** Application context startup failed when the environment variable was absent, preventing the API from serving chess analysis independently.
+- **Testing:** Not run, per the task constraint to run only `mvn -DskipTests compile`.
+- **Impact:** Application startup no longer requires `GEMINI_API_KEY`; successful Gemini commentary still requires the key.
+
+## 2026-12-10 — Update compact response assertions for commentary
+
+- **Date:** 2026-12-10
+- **Type:** Testing
+- **Files Changed:** `ChessControllerTests.java` and this log.
+- **Description:** Updated existing compact text, JSON, and empty-moments assertions to validate the combined `analysis` and commentary response. Controller tests now inject a mocked `CommentaryService` and verify successful commentary fields.
+- **Reason:** The previous assertions expected the old two-field compact response and failed after the intended response contract added commentary status and content.
+- **Testing:** Not run per the task's compile-only validation instruction. `mvn -DskipTests compile` will be run after these edits.
+- **Impact:** No production behavior changed.

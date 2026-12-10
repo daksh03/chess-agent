@@ -2,6 +2,7 @@ package com.dakshcontent.chess.agent.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,9 +26,15 @@ public class ChessController {
 	private final ChessAnalysisService chessAnalysisService;
 	private final CommentaryService commentaryService;
 
+	@Autowired
 	public ChessController(ChessAnalysisService chessAnalysisService, CommentaryService commentaryService) {
 		this.chessAnalysisService = chessAnalysisService;
 		this.commentaryService = commentaryService;
+	}
+
+	public ChessController(ChessAnalysisService chessAnalysisService) {
+		this.chessAnalysisService = chessAnalysisService;
+		this.commentaryService = null;
 	}
 
 	@PostMapping(value = "/analyze", consumes = MediaType.TEXT_PLAIN_VALUE)
@@ -50,6 +57,9 @@ public class ChessController {
 
 		CompactChessAnalysisResponse compactAnalysis = CompactChessAnalysisResponse.from(pgn, analysis);
 		try {
+			if (commentaryService == null) {
+				throw new IllegalStateException("CommentaryService is not available");
+			}
 			CommentaryResponse commentary = commentaryService.generate(compactAnalysis);
 			return ChessAnalysisWithCommentaryResponse.success(compactAnalysis, commentary);
 		} catch (RuntimeException exception) {

@@ -18,9 +18,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import com.dakshcontent.chess.agent.dto.commentary.CommentaryResponse;
 import com.dakshcontent.chess.agent.dto.response.ChessAnalysisResponse;
 import com.dakshcontent.chess.agent.dto.response.MoveAnalysis;
 import com.dakshcontent.chess.agent.service.ChessAnalysisService;
+import com.dakshcontent.chess.agent.service.commentary.CommentaryService;
 
 class ChessControllerTests {
 
@@ -38,13 +40,18 @@ class ChessControllerTests {
 			1. e4 *
 			""";
 	private ChessAnalysisService chessAnalysisService;
+	private CommentaryService commentaryService;
 	private MockMvc mockMvc;
 	private ChessAnalysisResponse analysis;
 
 	@BeforeEach
 	void setUp() {
 		chessAnalysisService = Mockito.mock(ChessAnalysisService.class);
-		mockMvc = MockMvcBuilders.standaloneSetup(new ChessController(chessAnalysisService)).build();
+		commentaryService = Mockito.mock(CommentaryService.class);
+		when(commentaryService.generate(Mockito.any())).thenReturn(
+				new CommentaryResponse("Intro", List.of(), "Outro"));
+		mockMvc = MockMvcBuilders.standaloneSetup(
+				new ChessController(chessAnalysisService, commentaryService)).build();
 		analysis = analysis();
 		when(chessAnalysisService.analyze(PGN)).thenReturn(analysis);
 	}
@@ -93,32 +100,37 @@ class ChessControllerTests {
 				.contentType(MediaType.TEXT_PLAIN)
 				.content(PGN))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(2)))
-				.andExpect(jsonPath("$.pgn").value(PGN))
-				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
-				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[0].bestMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[0].classification").value("GOOD"))
-				.andExpect(jsonPath("$.importantMoments[0].loss").value(0.01))
-				.andExpect(jsonPath("$.importantMoments[0].mateBefore").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[1].ply").value(2))
-				.andExpect(jsonPath("$.importantMoments[1].playedMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[1].classification").value("UNAVAILABLE"))
-				.andExpect(jsonPath("$.importantMoments[1].loss").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[2].ply").value(3))
-				.andExpect(jsonPath("$.importantMoments[2].bestMove").value("b1c3"))
-				.andExpect(jsonPath("$.importantMoments[2].playedMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[2].classification").value("MISSED_MATE"))
-				.andExpect(jsonPath("$.importantMoments[2].loss").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[2].mateBefore").value(4))
-				.andExpect(jsonPath("$.importantMoments[2].mateAfter").value(-2))
-				.andExpect(jsonPath("$.importantMoments[2].bestMoveMate").value(2))
-				.andExpect(jsonPath("$.importantMoments[2].playedMoveMate").value(-3))
-				.andExpect(jsonPath("$.importantMoments[3].ply").value(5))
-				.andExpect(jsonPath("$.importantMoments[3].playedMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[3].classification").value("CHECKMATE"))
-				.andExpect(jsonPath("$.importantMoments[3].bestMove").doesNotExist())
-				.andExpect(jsonPath("$.importantMoments[3].mateAfter").value(0))
+				.andExpect(jsonPath("$.*", hasSize(4)))
+				.andExpect(jsonPath("$.analysis.pgn").value(PGN))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].ply").value(1))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[0].bestMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[0].classification").value("GOOD"))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].loss").value(0.01))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].mateBefore").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[1].ply").value(2))
+				.andExpect(jsonPath("$.analysis.importantMoments[1].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[1].classification").value("UNAVAILABLE"))
+				.andExpect(jsonPath("$.analysis.importantMoments[1].loss").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[2].ply").value(3))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].bestMove").value("b1c3"))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[2].classification").value("MISSED_MATE"))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].loss").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[2].mateBefore").value(4))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].mateAfter").value(-2))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].bestMoveMate").value(2))
+				.andExpect(jsonPath("$.analysis.importantMoments[2].playedMoveMate").value(-3))
+				.andExpect(jsonPath("$.analysis.importantMoments[3].ply").value(5))
+				.andExpect(jsonPath("$.analysis.importantMoments[3].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[3].classification").value("CHECKMATE"))
+				.andExpect(jsonPath("$.analysis.importantMoments[3].bestMove").doesNotExist())
+				.andExpect(jsonPath("$.analysis.importantMoments[3].mateAfter").value(0))
+				.andExpect(jsonPath("$.commentaryStatus").value("SUCCESS"))
+				.andExpect(jsonPath("$.commentary.intro").value("Intro"))
+				.andExpect(jsonPath("$.commentary.commentary").isEmpty())
+				.andExpect(jsonPath("$.commentary.outro").value("Outro"))
+				.andExpect(jsonPath("$.commentaryError").doesNotExist())
 				.andExpect(jsonPath("$.game").doesNotExist())
 				.andExpect(jsonPath("$.moves").doesNotExist())
 				.andExpect(jsonPath("$.totalPlies").doesNotExist())
@@ -133,10 +145,12 @@ class ChessControllerTests {
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"pgn\":\"" + PGN.replace("\n", "\\n").replace("\"", "\\\"") + "\"}"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(2)))
-				.andExpect(jsonPath("$.pgn").value(PGN))
-				.andExpect(jsonPath("$.importantMoments[0].ply").value(1))
-				.andExpect(jsonPath("$.importantMoments[0].playedMove").doesNotExist());
+				.andExpect(jsonPath("$.*", hasSize(4)))
+				.andExpect(jsonPath("$.analysis.pgn").value(PGN))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].ply").value(1))
+				.andExpect(jsonPath("$.analysis.importantMoments[0].playedMove").doesNotExist())
+				.andExpect(jsonPath("$.commentaryStatus").value("SUCCESS"))
+				.andExpect(jsonPath("$.commentary.intro").value("Intro"));
 
 		verify(chessAnalysisService, times(1)).analyze(PGN);
 	}
@@ -152,9 +166,10 @@ class ChessControllerTests {
 				.contentType(MediaType.TEXT_PLAIN)
 				.content(noMomentsPgn))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.*", hasSize(2)))
-				.andExpect(jsonPath("$.pgn").value(noMomentsPgn))
-				.andExpect(jsonPath("$.importantMoments", org.hamcrest.Matchers.empty()));
+				.andExpect(jsonPath("$.*", hasSize(4)))
+				.andExpect(jsonPath("$.analysis.pgn").value(noMomentsPgn))
+				.andExpect(jsonPath("$.analysis.importantMoments", org.hamcrest.Matchers.empty()))
+				.andExpect(jsonPath("$.commentaryStatus").value("SUCCESS"));
 
 		verify(chessAnalysisService, times(1)).analyze(noMomentsPgn);
 	}
