@@ -78,7 +78,12 @@ public class GeminiClient implements AutoCloseable {
 			String rawJson = response.text();
 			return parseAndValidate(rawJson, analysis);
 		} catch (RuntimeException exception) {
-			log.warn("Gemini commentary request failed: {}", exception.getClass().getSimpleName());
+			log.error(
+				    "Gemini commentary request failed. Exception type: {}, message: {}",
+				    exception.getClass().getName(),
+				    exception.getMessage(),
+				    exception
+				);
 			throw new GeminiCommentaryException("Gemini commentary request failed", exception);
 		}
 	}
